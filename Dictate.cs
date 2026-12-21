@@ -22,6 +22,7 @@ static class Program
     {
         if (args.Length > 0 && args[0] == "--test") return Tests.Files(args);
         if (args.Length > 0 && args[0] == "--text") return Tests.Text(args[1]);
+        if (args.Length > 0 && args[0] == "--mouse") return Tests.Pointing();
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
         if (args.Length > 0 && args[0] == "--overlay") return Tests.ShowOverlay();
@@ -115,7 +116,7 @@ class Whisper : IDisposable
     }
 }
 
-interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); }
+interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); string Mouse(MouseOp op); }
 
 // ---------------------------------------------------------------- the engine: audio in, typed text out
 class Engine
@@ -127,11 +128,13 @@ class Engine
     const int WakeHead = 16000 * 5 / 2;           // check the first 2.5 s of long speech for the wake word
     const int MaxSegment = 16000 * 28;            // Whisper's window is 30 s
     const int IdleTimeout = 16000 * 20;           // stop dictating after 20 s of silence
+    const int MouseTimeout = 16000 * 45;          // mouse mode waits longer
 
     readonly Whisper stt; readonly IOutput output;
     readonly object gate = new object();
     readonly Queue<Job> jobs = new Queue<Job>();
-    bool busy, active, muted;
+    bool busy, active, muted, mouse;               // active: typing speech. mouse: moving the cursor. Never both.
+    MouseOp lastMove; string note;
     int lastTyped;
     const int CallWindow = 16000 * 6;             // after "Siri" on its own, wait 6 s for the command
     long clock, calledUntil = -1;                 // counted in samples; -1 means not waiting
@@ -150,23 +153,35 @@ class Engine
     }
 
     public bool Active { get { lock (gate) return active; } }
+    public bool Mouse { get { lock (gate) return mouse; } }
+    public string Note { get { lock (gate) return note; } }
     public bool Busy { get { lock (gate) return busy || jobs.Count > 0; } }
-    public bool Muted { get { lock (gate) return muted; } set { lock (gate) { muted = value; if (value) active = false; } dropCurrent = true; Raise(); } }
+    public bool Muted { get { lock (gate) return muted; } set { lock (gate) { muted = value; if (value) active = mouse = false; } dropCurrent = true; Raise(); } }
     void Raise() { Action c = Changed; if (c != null) c(); }
 
     public void SetActive(bool on, bool manual)
     {
-        lock (gate) { if (active == on) return; active = on; if (on) muted = false; }
+        bool wasMouse;
+        lock (gate) { wasMouse = mouse; if (active == on && !mouse) return; active = on; mouse = false; note = null; if (on) muted = false; }
+        if (wasMouse) output.Mouse(new MouseOp("drop", 0, 0)); // never leave the button held down
         Interlocked.Exchange(ref quietTotal, 0);
         lastTyped = 0;
         if (manual) dropCurrent = true;
         Raise();
     }
 
+    public void StartMouse()
+    {
+        lock (gate) { active = false; mouse = true; note = null; lastMove = null; }
+        Interlocked.Exchange(ref quietTotal, 0); lastTyped = 0;
+        output.Mouse(new MouseOp("warm", 0, 0)); // some apps only list their buttons once they have been asked
+        Raise();
+    }
+
     public void Feed(short[] f)
     {
         if (dropCurrent) { seg = null; loud = 0; preroll.Clear(); dropCurrent = false; }
-        bool isActive; lock (gate) { if (muted) return; isActive = active; }
+        bool isActive, isMouse; lock (gate) { if (muted) return; isMouse = mouse; isActive = active || mouse; }
         long now = Interlocked.Add(ref clock, f.Length), until = Interlocked.Read(ref calledUntil);
         if (until >= 0 && now > until && seg == null && !Busy) { Interlocked.Exchange(ref calledUntil, -1); Raise(); }
         double sum = 0; for (int i = 0; i < f.Length; i++) sum += (double)f[i] * f[i];
@@ -185,7 +200,7 @@ class Engine
                 seg = new Segment(); seg.Start = now; foreach (short[] p in preroll) seg.Pcm.AddRange(p);
                 preroll.Clear(); loud = 0; quiet = 0; Interlocked.Exchange(ref quietTotal, 0);
             }
-            else if (isActive && !Busy && Interlocked.Add(ref quietTotal, f.Length) > IdleTimeout) SetActive(false, false);
+            else if (isActive && !Busy && Interlocked.Add(ref quietTotal, f.Length) > (isMouse ? MouseTimeout : IdleTimeout)) SetActive(false, false);
             return;
         }
 
@@ -194,7 +209,7 @@ class Engine
         if (rejected) { if (seg.Pcm.Count > 0) seg.Pcm = new List<short>(); }
         else seg.Pcm.AddRange(f);
 
-        bool ended = quiet * 30 >= (isActive ? 800 : 550);
+        bool ended = quiet * 30 >= (isMouse ? 420 : isActive ? 800 : 550);
         if (ended || seg.Pcm.Count >= MaxSegment)
         {
             if (!rejected) Push(new Job { Seg = seg, Pcm = seg.Pcm.ToArray() });
@@ -217,7 +232,7 @@ class Engine
             lock (gate)
             {
                 while (jobs.Count == 0) Monitor.Wait(gate);
-                j = jobs.Dequeue(); busy = true; on = active;
+                j = jobs.Dequeue(); busy = true; on = active || mouse;
                 if (muted) { busy = false; continue; }
             }
             if (on) Raise();
@@ -233,7 +248,7 @@ class Engine
         if (!on && j.Seg.Rejected) return;
         if (j.Head && on) return;                 // the full segment will be typed when it ends
         string text = stt.Transcribe(j.Pcm);
-        lock (gate) if (muted || (on && !active)) return;
+        lock (gate) if (muted || (on && !active && !mouse)) return;
         if (text.Length == 0) return;
         long until = Interlocked.Read(ref calledUntil);
         if (until >= 0) { j.Seg.Called = j.Seg.Start <= until; Interlocked.Exchange(ref calledUntil, -1); }
@@ -252,14 +267,37 @@ class Engine
         {
             bool on = Active;
             if (Commands.IsOnlyName(text)) { Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
+            if (Mouse)
+            {
+                List<MouseOp> ops = MouseWords.Parse(Commands.StripName(text));
+                Hit cmd = ops == null ? Commands.Find(text, false) : null;
+                if (cmd != null) ops = cmd.Before.Length > 0 ? MouseWords.Parse(cmd.Before) : null;
+                if (ops != null) foreach (MouseOp op in ops) if (!RunMouse(op)) return;
+                if (cmd == null) return;
+                Run(cmd.Rule); text = cmd.Rest;
+                if (!Mouse && !Active) return;
+                if (Active && text.Length > 0) text = char.ToUpper(text[0]) + text.Substring(1);
+                continue;
+            }
             Hit h = Commands.Find(text, !on);
             if (h == null) { if (on) TypeText(text); return; }
             if (on) TypeText(h.Before);
             Run(h.Rule);
-            if (on && !Active) return;            // stopped: drop anything said after it
+            if (on && !Active && !Mouse) return;  // stopped: drop anything said after it
             text = h.Rest;
             if (text.Length > 0) text = char.ToUpper(text[0]) + text.Substring(1);
         }
+    }
+
+    bool RunMouse(MouseOp op) // false once mouse mode has been stopped
+    {
+        if (!Mouse) return false;                 // the hotkey or menu switched it off meanwhile
+        if (op.Name == "stop") { SetActive(false, false); return false; }
+        if (op.Name == "again") { if (lastMove == null) return true; op = lastMove; }
+        else if (op.Name == "move" || op.Name == "closer" || op.Name.StartsWith("scroll")) lastMove = op;
+        string n = output.Mouse(op);
+        lock (gate) note = n;
+        return true;
     }
 
     void TypeText(string s)
@@ -274,10 +312,12 @@ class Engine
         {
             case Do.Start: SetActive(true, false); return;
             case Do.Stop: SetActive(false, false); return;
-            case Do.Enter: output.Keys("enter"); SetActive(false, false); break;
+            case Do.Enter: output.Keys("enter"); if (Active) SetActive(false, false); break;
             case Do.Scratch: output.Backspace(lastTyped); break;
             case Do.Help: Action w = HelpWanted; if (w != null) w(); return;
             case Do.Keys: output.Keys(r.Keys); break;
+            case Do.Mouse: StartMouse(); return;
+            case Do.Point: output.Mouse(new MouseOp(r.Keys, 0, 0)); break;
         }
         lastTyped = 0;
     }
@@ -388,6 +428,7 @@ class Keyboard : IOutput
         bool ext = (vk >= 0x21 && vk <= 0x28) || vk == 0x2E || vk == 0x5B || vk >= 0xAD && vk <= 0xB3;
         return Key(vk, 0, (ext ? 1u : 0u) | (up ? 2u : 0u));
     }
+    public string Mouse(MouseOp op) { return Pointer.Do(op); }
     public static void Check(string chords) { foreach (string k in chords.Split((char)32, (char)43)) Code(k); }
     public void Keys(string chords) // "ctrl+a ctrl+c": hold, press, release, then the next one
     {
@@ -436,7 +477,9 @@ class Overlay : Form
     }
     public void Set(string s)
     {
-        text = s; Rectangle a = Screen.FromPoint(Cursor.Position).WorkingArea;
+        text = s.Length > 32 ? s.Substring(0, 30) + "..." : s;
+        Width = Math.Max(96, TextRenderer.MeasureText(text, SystemFonts.MessageBoxFont).Width + 40);
+        Rectangle a = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(a.Left + 10, a.Top + 10);
         if (!Visible) Show();
         Invalidate();
@@ -487,11 +530,11 @@ class TrayApp : ApplicationContext
     void Refresh()
     {
         bool on = engine.Active, off = engine.Muted;
-        tray.Icon = off ? offIcon : on ? liveIcon : idleIcon;
-        tray.Text = off ? "Dictate: microphone off" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, dictate\"";
+        tray.Icon = off ? offIcon : on || engine.Mouse ? liveIcon : idleIcon;
+        tray.Text = off ? "Dictate: microphone off" : engine.Mouse ? "Dictate: moving the mouse" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, dictate\"";
         toggle.Text = (on ? "Stop dictating" : "Start dictating") + (hotkey != null && hotkey.Ok ? "\tCtrl+Alt+D" : "");
         mute.Checked = off;
-        if (engine.Called) overlay.Set("Yes?"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
+        if (engine.Called) overlay.Set("Yes?"); else if (engine.Mouse) overlay.Set(engine.Note ?? "Mouse"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
     }
     Form help;
     void ShowHelp()
@@ -526,6 +569,7 @@ class Recorder : IOutput
 {
     public StringBuilder Sb = new StringBuilder();
     public void Type(string s) { Sb.Append(s); }
+    public string Mouse(MouseOp op) { if (op.Name != "warm" && op.Name != "drop") Sb.Append("<" + op + ">"); return null; }
     public void Keys(string k) { Keyboard.Check(k); Sb.Append("<" + k + ">"); }
     public void Backspace(int n) { Sb.Length = Math.Max(0, Sb.Length - n); }
 }
@@ -560,7 +604,7 @@ static class Tests
                     }
                     bool before = e.Active;
                     for (int i = 0; i < 16000 * 21; i += Engine.Frame) { short[] f = new short[Engine.Frame]; for (int k = 0; k < f.Length; k++) f[k] = (short)rnd.Next(-40, 41); e.Feed(f); }
-                    Say(Path.GetFileName(args[a]) + " | active=" + before + " | after 21s silence=" + e.Active + " | slowest=" + worst + "ms | typed: [" + r.Sb + "]");
+                    Say(Path.GetFileName(args[a]) + " | mouse=" + e.Mouse + " active=" + before + " | after 21s silence=" + e.Active + " | slowest=" + worst + "ms | typed: [" + r.Sb + "]");
                 }
             }
             return Done(0);
@@ -574,18 +618,61 @@ static class Tests
         int bad = 0, n = 0;
         foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
         {
-            n++; if (r.Keys != null) Keyboard.Check(r.Keys);
+            n++; if (r.Action == Do.Keys) Keyboard.Check(r.Keys);
             Hit h = Commands.Find("Siri, " + p + ".", true);
             if (h == null || h.Rule != r) { bad++; Say("WRONG RULE: " + p + " -> " + (h == null ? "none" : h.Rule.Help)); }
         }
         foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
         {
             string[] a = line.Split((char)124); if (a.Length < 3) continue; n++;
-            Recorder o = new Recorder(); Engine e = new Engine(null, o); e.SetActive(a[0] == "on", false); e.Process(a[1]);
-            string got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Active ? "{on}" : "{off}");
+            Recorder o = new Recorder(); Engine e = new Engine(null, o); e.SetActive(a[0] == "on", false); if (a[0] == "mouse") e.StartMouse(); e.Process(a[1]);
+            string got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Mouse ? "{mouse}" : e.Active ? "{on}" : "{off}");
             if (got != a[2]) { bad++; Say("FAIL [" + a[1] + "] expected " + a[2] + " got " + got); }
         }
         Say((n - bad) + " of " + n + " passed"); return Done(bad == 0 ? 0 : 1);
+    }
+
+    // Snaps to and clicks buttons in its own window only, then puts the cursor back. Also times a look at the window that was in front.
+    public static int Pointing()
+    {
+        Pointer.RealPixels(); IntPtr front = Native.GetForegroundWindow(); Point home = Pointer.Position;
+        int left = 0, right = 0, dbl = 0; string notes = ""; bool safe = true; Exception bad = null;
+        Form f = new Form(); f.Text = "Dictate mouse test"; f.TopMost = true; f.StartPosition = FormStartPosition.CenterScreen; f.ClientSize = new Size(520, 300);
+        Button a = new Button(); a.Text = "Alpha"; a.SetBounds(80, 100, 90, 34); a.Click += delegate { left++; };
+        Button b = new Button(); b.Text = "Beta"; b.SetBounds(330, 100, 90, 34); b.MouseUp += delegate(object o, MouseEventArgs m) { if (m.Button == MouseButtons.Right) right++; };
+        Panel p = new Panel(); p.SetBounds(200, 200, 100, 60); p.BackColor = Color.SteelBlue; p.DoubleClick += delegate { dbl++; };
+        f.Controls.Add(a); f.Controls.Add(b); f.Controls.Add(p);
+        f.Shown += delegate
+        {
+            Point start = f.PointToScreen(new Point(230, 160)), mid = f.PointToScreen(new Point(250, 230)); IntPtr h = f.Handle;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    Pointer.RealPixels(); Thread.Sleep(500);
+                    Pointer.Do(new MouseOp("move", start.X - Pointer.Position.X, start.Y - Pointer.Position.Y));
+                    foreach (string op in new string[] { "closer", "click", "closer", "rightclick", "panel", "doubleclick" })
+                    {
+                        if (op == "panel") { Pointer.Do(new MouseOp("move", mid.X - Pointer.Position.X, mid.Y - Pointer.Position.Y)); continue; }
+                        if (Pointer.WindowUnder() != h) { safe = false; break; }
+                        notes += op + ":" + Pointer.Do(new MouseOp(op, 0, 0)) + " "; Thread.Sleep(150);
+                    }
+                }
+                catch (Exception e) { bad = e; }
+                f.BeginInvoke((Action)f.Close);
+            }); t.IsBackground = true; t.Start();
+        };
+        Application.Run(f);
+        Pointer.Do(new MouseOp("move", home.X - Pointer.Position.X, home.Y - Pointer.Position.Y));
+        Say((bad == null && safe && left == 1 && right == 1 && dbl == 1 ? "PASS" : "FAIL") + " left=" + left + " right=" + right + " double=" + dbl + " safe=" + safe + " | " + notes + (bad == null ? "" : bad.ToString()));
+        int[] count = new int[2];
+        for (int i = 0; i < 2; i++)
+        {
+            Stopwatch sw = Stopwatch.StartNew(); int k = i; Thread t = new Thread(delegate() { try { Pointer.RealPixels(); count[k] = Pointer.Scan(front).Count; } catch { count[k] = -1; } });
+            t.IsBackground = true; t.Start(); bool ok = t.Join(8000);
+            Say("look " + (i + 1) + " at the front window: " + (ok ? count[i] + " buttons and links" : "gave up") + " in " + sw.ElapsedMilliseconds + "ms"); Thread.Sleep(700);
+        }
+        return Done(0);
     }
 
     public static int Mic() // two seconds of levels; nothing is kept

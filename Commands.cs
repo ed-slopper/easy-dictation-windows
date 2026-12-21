@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-enum Do { Keys, Start, Stop, Enter, Scratch, Help }
+enum Do { Keys, Start, Stop, Enter, Scratch, Help, Mouse, Point }
 
 class Rule
 {
@@ -13,7 +13,7 @@ class Rule
     readonly Regex match;
     public Rule(string help, string phrases, string keys) : this(help, phrases, Do.Keys, keys) { }
     public Rule(string help, string phrases, Do action) : this(help, phrases, action, null) { }
-    Rule(string help, string phrases, Do action, string keys)
+    public Rule(string help, string phrases, Do action, string keys)
     {
         Help = help; Action = action; Keys = keys; Phrases = phrases.Split('|');
         List<string> alts = new List<string>();
@@ -32,6 +32,8 @@ static class Commands
 {
     static readonly Rule StartRule = new Rule("Start typing what you say", "dictate|start|start dictating|start dictation|start listening|start typing|begin|begin dictation|begin dictating|dictation|take dictation|listen|listen up|type this|write this|write this down|wake up", Do.Start);
 
+    static readonly Rule MouseRule = new Rule("Mouse mode: up, down, left a little, right a lot, closer, click, scroll down, stop", "mouse|mouse mode|move mouse|move the mouse|control the mouse|use the mouse|use mouse|cursor|move cursor|move the cursor|maus|mouth|mouths|mouses", Do.Mouse);
+
     public static readonly Rule[] All = {
         StartRule,
         new Rule("Stop dictating", "stop|stop dictating|stop dictation|stop dictate|stop listening|stop typing|stop writing|stop it|stop that|stop recording|stop talking|please stop|" +
@@ -45,6 +47,12 @@ static class Commands
         new Rule("New line (doesn't send in chat apps)", "new line|newline|next line|line break", "shift+enter"),
         new Rule("New paragraph", "new paragraph|next paragraph|paragraph", "shift+enter shift+enter"),
         new Rule("Delete the last thing it typed", "scratch that|scratch|delete that|erase that|remove that|undo that|oops", Do.Scratch),
+
+        MouseRule,
+        new Rule("Click", "click|click it|click that|click this|click here", Do.Point, "click"),
+        new Rule("Double-click", "double click|double tap", Do.Point, "doubleclick"),
+        new Rule("Right-click", "right click", Do.Point, "rightclick"),
+        new Rule("Jump to the nearest button", "closer|closest|nearest|nearest button|snap", Do.Point, "closer"),
 
         new Rule("Select everything", "select all|select it all|select everything|highlight all|highlight everything", "ctrl+a"),
         // The arrow key afterwards drops the selection, so carrying on talking doesn't replace all the text.
@@ -114,6 +122,9 @@ static class Commands
     static readonly Regex OnlyName = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Name + @"\W*$", RegexOptions.IgnoreCase);
     static readonly Regex DictateThenText = new Regex(@"^(?:dictate|dictates|dictated)\b", RegexOptions.IgnoreCase); // "Siri dictate buy milk"
 
+    static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"
+
+    public static string StripName(string s) { return AtStart.Replace(s, "", 1); }
     public static string Clean(string s)
     {
         s = Regex.Replace(s, @"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪", " "); // [BLANK_AUDIO], (music) and similar
@@ -140,8 +151,13 @@ static class Commands
         if (best == null)
         {
             Match d = DictateThenText.Match(tail);
-            if (!d.Success) return null;
-            best = StartRule; len = d.Length;
+            best = StartRule;
+            if (!d.Success)
+            {
+                d = MouseThenWords.Match(tail); best = MouseRule;
+                if (!d.Success || MouseWords.Parse(tail.Substring(d.Length)) == null) return null;
+            }
+            len = d.Length;
         }
         Hit h = new Hit(); h.Rule = best;
         h.Before = s.Substring(0, from).TrimEnd(' ', ',', ';', ':', '-');

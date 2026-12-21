@@ -1,4 +1,6 @@
 # Rebuilds Dictate.exe using the C# compiler included with Windows. Quit Dictate first.
-$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /out:"$PSScriptRoot\Dictate.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$PSScriptRoot\Dictate.cs" "$PSScriptRoot\Commands.cs"
+$net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+$refs = 'System.Windows.Forms.dll', 'System.Drawing.dll', "$net\WPF\UIAutomationClient.dll", "$net\WPF\UIAutomationTypes.dll", "$net\WPF\WindowsBase.dll" | ForEach-Object { "/r:$_" }
+$src = 'Dictate.cs', 'Commands.cs', 'Mouse.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+& "$net\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$PSScriptRoot\Dictate.exe" $refs $src
 exit $LASTEXITCODE

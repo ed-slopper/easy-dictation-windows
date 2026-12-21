@@ -39,6 +39,23 @@ Ctrl+Alt+D also starts and stops dictation. Apart from the ones that start or st
 
 You can run things together: "Siri, dictate remind me to buy milk", or "see you soon, Siri, stop". You can also say "Siri", pause, then the command.
 
+### Move the mouse
+
+Say "Siri, mouse". Until you say "stop", you don't need "Siri" before these:
+
+| Say | What it does |
+|---|---|
+| "up" / "down" / "left" / "right" | Moves the cursor one step (150 pixels) |
+| "left a little" / "up a lot" / "down five" / "right 300" | Moves less, more, five steps, or 300 pixels |
+| "again" | Repeats the last move |
+| "closer" | Jumps to the nearest button, link or text box; say it again for the next nearest |
+| "click" / "double click" / "right click" | Clicks |
+| "hold" / "let go" | Drags |
+| "scroll up" / "scroll down" / "center" | Scrolls, or goes to the middle of the window |
+| "stop" | Leaves mouse mode (so does 45 seconds of silence) |
+
+"Siri, dictate" switches straight to typing. "Closer" relies on the accessibility information apps give Windows, so it can't find buttons in most games.
+
 A small pulsing badge shows in the top left while it's listening. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
 
 ## Limits
@@ -49,4 +66,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
