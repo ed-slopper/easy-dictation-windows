@@ -97,7 +97,7 @@ static class Apps
     }
 
     // ------------------------------------------------ matching what was said to a name
-    static string Norm(string s) { return Regex.Replace(Regex.Replace(s.ToLowerInvariant(), @"[^\w]+|_", " "), @"\s+", " ").Trim(); }
+    public static string Norm(string s) { return Regex.Replace(Regex.Replace(s.ToLowerInvariant(), @"[^\w]+|_", " "), @"\s+", " ").Trim(); }
     static string Said(string s)
     {
         s = Norm(s);
@@ -112,7 +112,7 @@ static class Apps
             default: return s;
         }
     }
-    static string Bones(string s) { s = s.Replace(" ", "").Replace((char)116, (char)100).Replace((char)112, (char)98); // t sounds like d, and p like b
+    public static string Bones(string s) { s = s.Replace(" ", "").Replace((char)116, (char)100).Replace((char)112, (char)98); // t sounds like d, and p like b
         return s.Length == 0 ? "" : s[0] + Regex.Replace(Regex.Replace(s.Substring(1), "[aeiouyhw]", ""), @"(.)\1+", "$1"); }
 
     // 100 is a perfect match. Below 65 is treated as no match.
@@ -181,6 +181,7 @@ static class Apps
             if (f.Window != null) { Focus(f.Window.Handle); return f.Name; }
             Launch(f.App); return "Opening " + f.Name;
         }
+        if (verb == "tab") return Tabs.Go(what);
         if (verb == "pair")
         {
             string[] n = what.Split((char)124); IntPtr a, b;

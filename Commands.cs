@@ -80,7 +80,7 @@ static class Commands
         new Rule("Paste without formatting", "paste plain|paste plain text|paste as plain text|paste without formatting", "ctrl+shift+v"),
         new Rule("Cut what's highlighted", "cut|cut it|cut that|cut this|cut selection", "ctrl+x"),
         new Rule("Select everything and cut it", "cut all|cut everything", "ctrl+a ctrl+x"),
-        new Rule("Delete everything in the box", "clear|clear all|clear everything|delete all|delete everything|erase everything", "ctrl+a delete"),
+        new Rule("Delete everything in the box", "clear|clear all|clear everything|delete all|delete it all|delete all of it|delete all text|delete all the text|delete everything|erase all|erase it all|erase everything|empty the box", "ctrl+a delete"),
         new Rule("Undo", "undo|undo it|undo this", "ctrl+z"),
         new Rule("Redo", "redo|redo it|redo that", "ctrl+y"),
         new Rule("Delete the previous word", "delete word|delete the word|delete last word|delete the last word|erase word", "ctrl+backspace"),
@@ -112,7 +112,7 @@ static class Commands
         new Rule("Close tab", "close tab|close this tab|close the tab", "ctrl+w"),
         new Rule("Reopen closed tab", "reopen tab|reopen closed tab|restore tab", "ctrl+shift+t"),
         new Rule("Next tab", "next tab", "ctrl+tab"),
-        new Rule("Previous tab", "previous tab|last tab", "ctrl+shift+tab"),
+        new Rule("Previous tab", "previous tab|tab before", "ctrl+shift+tab"),
         new Rule("Refresh", "refresh|reload|refresh page|reload page", "f5"),
         new Rule("Go back", "back|go back", "alt+left"),
         new Rule("Go forward", "forward|go forward", "alt+right"),
@@ -153,7 +153,12 @@ static class Commands
     static readonly Regex TypeThenText = new Regex(@"^(?:type|types|typed)\b", RegexOptions.IgnoreCase); // "Siri type buy milk"
 
     const string A = @"(?<a>[^,.;:!?|]{2,40}?)", B = @"(?<b>[^,.;:!?|]{2,40}?)";
+    const string Ordinal = @"first|second|third|fourth|forth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last|final|very last|\d{1,2}(?:st|nd|rd|th)";
+    const string Count = @"\d{1,2}|one|two|to|too|three|four|for|five|six|seven|eight|nine|ten|eleven|twelve";
+    const string GoTo = @"(?:(?:go|goto|switch|switched|jump|move|change|skip|back|take me|bring me)\W+(?:(?:back|over)\W+)?to\W+|goto\W+|open\W+|to\W+|show\W+(?:me\W+)?|find\W+)(?:the\W+|my\W+)?";
     public static readonly NamedRule[] Named = {
+        new NamedRule("Browser tab by number", "go to the fourth tab|last tab|tab three", "tab", "(?:" + GoTo + @")?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+tab|tab\W+(?:number\W+)?(?<a>" + Count + "))"),
+        new NamedRule("Browser tab by name", "go to the YouTube tab|go to the tab called music", "tab", GoTo + @"(?:tab\W+(?:called\W+|named\W+|with\W+|about\W+|that says\W+)?(?<a>[^,;:!?|]{1,60}?)|(?<a>[^,;:!?|]{1,60}?)\W+tab)"),
         new NamedRule("Two programs side by side", "split Claude and Brave|split screen with Claude", "pair", @"(?:split|side by side)\W+(?:the\W+)?(?:screens?\W+)?(?:(?:between\W+|with\W+)?" + A + @"\W+(?:and|with|next to|beside)\W+|with\W+)" + B),
         new NamedRule("Switch to a program, or open it", "open Claude|open browser|switch to Discord", "open", @"(?:please\W+)?(?:open up|open|opened|opens|opening|pin|launch|switch over to|switched over to|switch to|switched to|switch|tab over to|tab to|go to|bring up|pull up|focus on|focus|run|start|show me|show)\W+" + A),
         new NamedRule("Minimize a program", "minimize Claude", "minimize", @"(?:minimize|minimise|hide)\W+" + A),
@@ -185,6 +190,36 @@ static class Commands
             if ((h = At(s, m.Index, m.Index + m.Length, typing)) != null) return h;
         return null;
     }
+    // Mouse mode, where "Siri" is optional: everything said must be mouse words and commands, or the answer is null.
+    // The list holds MouseOps and Hits in the order they were said.
+    public static List<object> Plan(string s)
+    {
+        s = s.Trim(); List<object> plan = new List<object>();
+        if (!Regex.IsMatch(s, @"\w")) return plan;
+        if (Regex.Matches(s, @"\w+").Count > 14 && !Regex.IsMatch(s, @"^\W*type\b", RegexOptions.IgnoreCase)) return null;
+        List<MouseOp> ops = MouseWords.Parse(s);
+        if (ops != null) { foreach (MouseOp o in ops) plan.Add(o); return plan; }
+        Hit h = At(s, 0, s.Length - s.TrimStart(' ', ',', '.', '-').Length, false);
+        // Everyday words such as "thank you" or "listen" need "Siri" in front; "stop" and "done" are mouse words already.
+        if (h != null && h.Rule.Action != Do.Stop && (h.Arg == null || h.Rule.Keys == "tab" || AppExists(h.Arg)))
+        {
+            if (h.Rule.Action == Do.Start) { if (Regex.IsMatch(s, @"^\W*(?:type|typing|start typing)\b", RegexOptions.IgnoreCase)) { plan.Add(h); return plan; } }
+            else
+            {
+                List<object> rest = Plan(h.Rest);
+                if (rest != null) { plan.Add(h); plan.AddRange(rest); return plan; }
+            }
+        }
+        for (Match gap = Regex.Match(s, @"\W+"); gap.Success; gap = gap.NextMatch()) // "click, enter"
+        {
+            if (gap.Index == 0 || (ops = MouseWords.Parse(s.Substring(0, gap.Index))) == null) continue;
+            List<object> rest = Plan(s.Substring(gap.Index + gap.Length));
+            if (rest == null || rest.Count == 0) continue;
+            foreach (MouseOp o in ops) plan.Add(o);
+            plan.AddRange(rest); return plan;
+        }
+        return null;
+    }
     static Hit At(string s, int from, int to, bool typing)
     {
         string tail = s.Substring(to); Rule best = null; int len = 0;
@@ -195,7 +230,7 @@ static class Commands
             Match a = n.Match.Match(tail); if (!a.Success) continue;
             string name = a.Groups["b"].Success ? a.Groups["a"].Value.Trim() + "|" + a.Groups["b"].Value.Trim() : a.Groups["a"].Value.Trim();
             // While typing, "Siri, open the door" is only a command if there is such a program.
-            if (typing && !AppExists(name)) continue;
+            if (typing && n.Rule.Keys != "tab" && !AppExists(name)) continue;
             best = n.Rule; len = a.Length; arg = name; break;
         }
         if (best == null)

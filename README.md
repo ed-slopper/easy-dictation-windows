@@ -29,7 +29,8 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 | "Siri, copy" | Selects everything and copies it |
 | "Siri, copy selection" | Copies only what's highlighted |
 | "Siri, paste" / "cut" / "undo" / "redo" / "save" / "find" | The usual shortcut |
-| "Siri, clear all" / "delete word" / "backspace" | Deletes text |
+| "Siri, delete all" | Deletes everything in the text box |
+| "Siri, delete word" / "backspace" | Deletes text |
 | "Siri, new tab" / "close tab" / "next tab" / "go back" / "refresh" | Controls the browser |
 | "Siri, scroll down" / "go to top" / "switch window" / "screenshot" | Gets around Windows |
 | "Siri, play" / "next song" / "volume up" / "mute" | Controls music and sound |
@@ -38,6 +39,10 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 Ctrl+Alt+D also starts and stops dictation. Apart from the ones that start or stop dictation, commands work whether or not you're dictating.
 
 You can run things together: "Siri, type remind me to buy milk", or "see you soon, Siri, stop". You can also say "Siri", pause, then the command.
+
+Clicks, bumps and breaths are ignored: speech engines tend to turn them into words like "you", so those are only typed when there is a voice in the sound.
+
+If you type on the keyboard while dictating, it keeps listening but holds your words until you've stopped typing for 3 seconds. The badge says "Waiting for you" meanwhile. To know this, Dictate notes when a key was last pressed, never which key.
 
 ### Open and arrange programs
 
@@ -50,13 +55,15 @@ You can run things together: "Siri, type remind me to buy milk", or "see you soo
 | "Siri, split left" / "split right" | Puts this window on one half of the screen |
 | "Siri, split screen" | This window and the last one, side by side |
 | "Siri, split Claude and Brave" | Those two side by side, opening them if needed |
+| "Siri, go to the fourth tab" / "last tab" / "tab three" | Jumps to that browser tab |
+| "Siri, go to the YouTube tab" | Jumps to the tab whose title fits best, in any open browser window |
 | "Siri, list programs" | Shows every program it can open |
 
 Program names come from your Start menu, so new ones work without any setup.
 
 ### Move the mouse
 
-Say "Siri, mouse". Until you say "stop", you don't need "Siri" before these:
+Say "Siri, mouse". Until you say "stop", you don't need "Siri" at all: the words below work, and so does every other command, such as "enter", "copy", "open Claude" or "type".
 
 | Say | What it does |
 |---|---|
@@ -86,4 +93,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, and browser tabs are in `Tabs.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
