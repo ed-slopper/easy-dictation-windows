@@ -1,6 +1,6 @@
 # Easy Dictation Windows
 
-Say "Siri, dictate" and talk. Your words are typed into whatever window you're using.
+Say "Siri, type" and talk. Your words are typed into whatever window you're using.
 
 Speech recognition runs on your own PC with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Audio is kept in memory only and never saved or uploaded.
 
@@ -20,7 +20,7 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 
 | Say | What it does |
 |---|---|
-| "Siri, dictate" | Starts typing what you say |
+| "Siri, type" | Starts typing what you say |
 | "Siri, stop" / "end dictation" / "shut up" / "that's all" | Stops (it also stops after 20 seconds of silence) |
 | "Siri, enter" / "send" | Presses Enter and stops dictating |
 | "Siri, new line" / "new paragraph" | Moves down, using Shift+Enter so chat apps don't send |
@@ -37,7 +37,7 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 
 Ctrl+Alt+D also starts and stops dictation. Apart from the ones that start or stop dictation, commands work whether or not you're dictating.
 
-You can run things together: "Siri, dictate remind me to buy milk", or "see you soon, Siri, stop". You can also say "Siri", pause, then the command.
+You can run things together: "Siri, type remind me to buy milk", or "see you soon, Siri, stop". You can also say "Siri", pause, then the command.
 
 ### Move the mouse
 
@@ -47,6 +47,9 @@ Say "Siri, mouse". Until you say "stop", you don't need "Siri" before these:
 |---|---|
 | "up" / "down" / "left" / "right" | Moves the cursor one step (150 pixels) |
 | "left a little" / "up a lot" / "down five" / "right 300" | Moves less, more, five steps, or 300 pixels |
+| "top left" / "top middle" / "top right" | Jumps to that part of the screen |
+| "bottom left" / "bottom middle" / "bottom right" | Jumps to that part of the screen |
+| "left side" / "right side" / "middle of the screen" | Jumps to that part of the screen |
 | "again" | Repeats the last move |
 | "closer" | Jumps to the nearest button, link or text box; say it again for the next nearest |
 | "click" / "double click" / "right click" | Clicks |
@@ -54,7 +57,9 @@ Say "Siri, mouse". Until you say "stop", you don't need "Siri" before these:
 | "scroll up" / "scroll down" / "center" | Scrolls, or goes to the middle of the window |
 | "stop" | Leaves mouse mode (so does 45 seconds of silence) |
 
-"Siri, dictate" switches straight to typing. "Closer" relies on the accessibility information apps give Windows, so it can't find buttons in most games.
+Anything you say in mouse mode that isn't a command is added to `missed-mouse-commands.txt` next to `Dictate.exe`, so you can see what to add. It holds words only, never audio, stays on your PC, and is ignored by git. Right-click the microphone dot and choose "Missed mouse commands" to open it.
+
+"Siri, type" switches straight to typing. "Closer" relies on the accessibility information apps give Windows, so it can't find buttons in most games.
 
 A small pulsing badge shows in the top left while it's listening. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
 

@@ -11,15 +11,23 @@ class MouseOp
 {
     public string Name; public int X, Y;
     public MouseOp(string n, int x, int y) { Name = n; X = x; Y = y; }
-    public override string ToString() { return Name == "move" ? "move " + X + "," + Y : Name; }
+    public override string ToString() { return Name == "move" || Name == "spot" ? Name + " " + X + "," + Y : Name; }
 }
 
 static class MouseWords
 {
     const int Step = 150, Little = 40, Lot = 450;  // pixels
     const string Number = @"\d+|one|two|to|too|three|four|for|five|six|seven|eight|nine|ten|twenty|fifty|a hundred|one hundred|hundred";
+    // Places on the screen: "top left", "bottom middle screen", "right side", "middle of the screen", "bottom".
+    const string End = @"(?:\W+(?:corner|side|edge|part))?(?:\W+(?:of|on)\W+(?:the\W+|my\W+)?screen|\W+screen)?\b";
+    const string Spot = @"(?:to\W+(?:the\W+)?)?(?:" +
+        @"(?<v>top|upper|bottom|bottoms|button|lower)\W+(?<h>left|lift|right|write|middle|center|centre)" + End +
+        @"|(?<v>middle|center|centre)[ -](?<h>left|lift|right|write)" + End +
+        @"|(?<h>left|right)\W+(?:side|edge)" + End +
+        @"|(?<v>middle|center|centre)\W+(?:of\W+(?:the\W+|my\W+)?)?screen\b" +
+        @"|(?<v>top|bottom)" + End + ")";
     static readonly Regex Word = new Regex(
-        @"\G\W*(?:(?:and|then|now|please|go|move|the|mouse|cursor|okay|ok)\b\W*)*(?:(?<right>(?:right|write)\W?(?:click|quick))\b|" +
+        @"\G\W*(?:(?:and|then|now|please|go|move|the|mouse|cursor|okay|ok)\b\W*)*(?:(?<right>(?:right|write)\W?(?:click|quick))\b|(?<spot>" + Spot + @")|" +
         @"(?<dir>up|down|town|left|lift|right|write|rite)\b(?:\W+(?:by\W+)?(?:(?<little>just a little|a little bit|a little|little|a tiny bit|a bit|slightly)|(?<lot>a lot more|a lot|alot|a whole lot|far|way more|lots)|(?<num>" + Number + @")(?:\W+(?:pixels?|times?|steps?))?)\b)?" +
         @"|(?<double>double\W?(?:click|quick|tap))\b" +
         @"|(?<click>click|clicks|clicked|quick|clique|press|tap|select|click it|click that)\b(?:\W+(?:it|that|here))?" +
@@ -39,7 +47,13 @@ static class MouseWords
             Match m = Word.Match(s, at);
             if (!m.Success || m.Length == 0) return null;
             at = m.Index + m.Length;
-            if (m.Groups["dir"].Success)
+            if (m.Groups["spot"].Success)
+            {
+                string v = m.Groups["v"].Value.ToLowerInvariant(), h = m.Groups["h"].Value.ToLowerInvariant();
+                ops.Add(new MouseOp("spot", h.StartsWith("l") ? 5 : h == "right" || h == "write" ? 95 : 50,
+                    v == "top" || v == "upper" ? 5 : v.StartsWith("b") || v == "lower" ? 95 : 50));
+            }
+            else if (m.Groups["dir"].Success)
             {
                 int d = Step;
                 if (m.Groups["little"].Success) d = Little;
@@ -80,6 +94,9 @@ static class Pointer
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int Size; public RECT All, Work; public int Flags; }
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
 
     public class Target { public Rectangle Box; public string Name; public Point Center { get { return new Point(Box.X + Box.Width / 2, Box.Y + Box.Height / 2); } } }
@@ -99,6 +116,11 @@ static class Pointer
         switch (op.Name)
         {
             case "move": visited.Clear(); Glide(new Point(p.X + op.X, p.Y + op.Y)); return null;
+            case "spot": // X and Y are percentages of the screen the cursor is on
+                visited.Clear(); MONITORINFO mi = new MONITORINFO(); mi.Size = Marshal.SizeOf(mi); POINT at; GetCursorPos(out at);
+                if (GetMonitorInfo(MonitorFromPoint(at, 2), ref mi))
+                    Glide(new Point(mi.All.L + (mi.All.R - mi.All.L) * op.X / 100, mi.All.T + (mi.All.B - mi.All.T) * op.Y / 100));
+                return null;
             case "center":
                 RECT r; visited.Clear();
                 if (GetWindowRect(WindowUnder(), out r)) Glide(new Point((r.L + r.R) / 2, (r.T + r.B) / 2));

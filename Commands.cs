@@ -30,7 +30,7 @@ class Hit { public Rule Rule; public string Before, Rest; }
 
 static class Commands
 {
-    static readonly Rule StartRule = new Rule("Start typing what you say", "dictate|start|start dictating|start dictation|start listening|start typing|begin|begin dictation|begin dictating|dictation|take dictation|listen|listen up|type this|write this|write this down|wake up", Do.Start);
+    static readonly Rule StartRule = new Rule("Start typing what you say", "type|start typing|typing|type this|start|start listening|begin|begin typing|listen|listen up|write this|write this down|wake up", Do.Start);
 
     static readonly Rule MouseRule = new Rule("Mouse mode: up, down, left a little, right a lot, closer, click, scroll down, stop", "mouse|mouse mode|move mouse|move the mouse|control the mouse|use the mouse|use mouse|cursor|move cursor|move the cursor|maus|mouth|mouths|mouses", Do.Mouse);
 
@@ -52,6 +52,13 @@ static class Commands
         new Rule("Click", "click|click it|click that|click this|click here", Do.Point, "click"),
         new Rule("Double-click", "double click|double tap", Do.Point, "doubleclick"),
         new Rule("Right-click", "right click", Do.Point, "rightclick"),
+        new Rule("Mouse to the top left", "top left|top left corner|top left screen", Do.Point, "top left"),
+        new Rule("Mouse to the top middle", "top middle|top center|top middle screen", Do.Point, "top middle"),
+        new Rule("Mouse to the top right", "top right|top right corner|top right screen", Do.Point, "top right"),
+        new Rule("Mouse to the bottom left", "bottom left|bottom left corner|bottom left screen", Do.Point, "bottom left"),
+        new Rule("Mouse to the bottom middle", "bottom middle|bottom center|bottom middle screen", Do.Point, "bottom middle"),
+        new Rule("Mouse to the bottom right", "bottom right|bottom right corner|bottom right screen", Do.Point, "bottom right"),
+        new Rule("Mouse to the middle of the screen", "middle of the screen|center of the screen|middle screen", Do.Point, "middle of the screen"),
         new Rule("Jump to the nearest button", "closer|closest|nearest|nearest button|snap", Do.Point, "closer"),
 
         new Rule("Select everything", "select all|select it all|select everything|highlight all|highlight everything", "ctrl+a"),
@@ -120,7 +127,7 @@ static class Commands
     static readonly Regex Anywhere = new Regex(@"\b(?:(?:hey|ok|okay)\W+)?" + Name + @"\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex AtStart = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Loose + @"\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex OnlyName = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Name + @"\W*$", RegexOptions.IgnoreCase);
-    static readonly Regex DictateThenText = new Regex(@"^(?:dictate|dictates|dictated)\b", RegexOptions.IgnoreCase); // "Siri dictate buy milk"
+    static readonly Regex TypeThenText = new Regex(@"^(?:type|types|typed)\b", RegexOptions.IgnoreCase); // "Siri type buy milk"
 
     static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"
 
@@ -135,22 +142,23 @@ static class Commands
     public static bool IsOnlyName(string s) { return OnlyName.IsMatch(s); }
 
     // The first command in the text, with whatever came before and after it. Null if there is none.
-    public static Hit Find(string s, bool startOnly)
+    // While typing, "Siri type" is not a command, so it can be typed like any other words.
+    public static Hit Find(string s, bool startOnly, bool typing)
     {
         Match m = AtStart.Match(s);
-        Hit h = m.Success ? At(s, 0, m.Length) : null;
+        Hit h = m.Success ? At(s, 0, m.Length, typing) : null;
         if (h != null || startOnly) return h;
         for (m = Anywhere.Match(s); m.Success; m = m.NextMatch())
-            if ((h = At(s, m.Index, m.Index + m.Length)) != null) return h;
+            if ((h = At(s, m.Index, m.Index + m.Length, typing)) != null) return h;
         return null;
     }
-    static Hit At(string s, int from, int to)
+    static Hit At(string s, int from, int to, bool typing)
     {
         string tail = s.Substring(to); Rule best = null; int len = 0;
-        foreach (Rule r in All) { int n = r.Match(tail); if (n > len) { len = n; best = r; } }
+        foreach (Rule r in All) { if (typing && r.Action == Do.Start) continue; int n = r.Match(tail); if (n > len) { len = n; best = r; } }
         if (best == null)
         {
-            Match d = DictateThenText.Match(tail);
+            Match d = typing ? Match.Empty : TypeThenText.Match(tail);
             best = StartRule;
             if (!d.Success)
             {

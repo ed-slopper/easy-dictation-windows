@@ -1,4 +1,4 @@
-// Dictate: say "Siri, dictate" and talk; the words are typed into whatever window has focus.
+// Dictate: say "Siri, type" and talk; the words are typed into whatever window has focus.
 // Everything runs locally through whisper.cpp. Audio is held in memory only and never saved.
 // Build with build.ps1 (uses the C# 5 compiler that ships with Windows).
 using System;
@@ -84,7 +84,10 @@ class Whisper : IDisposable
         throw new Exception("The speech engine did not start.");
     }
 
-    public string Transcribe(short[] pcm)
+    // Single short words are easily misheard, so in mouse mode the engine is told which ones to expect.
+    const string MouseHint = "Up. Down. Left. Right. Up a little. Closer. Click. Top left. Bottom middle. Scroll down. Stop.";
+
+    public string Transcribe(short[] pcm, bool mouse)
     {
         // Whisper is unreliable on clips under about a second, so pad with silence.
         int n = Math.Max(pcm.Length + 4800, 20000);
@@ -93,6 +96,7 @@ class Whisper : IDisposable
         const string b = "----dictate7d9f";
         w.Write(Encoding.ASCII.GetBytes("--" + b + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" + b +
             "\r\nContent-Disposition: form-data; name=\"temperature\"\r\n\r\n0.0\r\n--" + b +
+            (mouse ? "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n" + MouseHint + "\r\n--" + b : "") +
             "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
         w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
         w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(16000); w.Write(32000); w.Write((short)2); w.Write((short)16);
@@ -116,12 +120,12 @@ class Whisper : IDisposable
     }
 }
 
-interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); string Mouse(MouseOp op); }
+interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); string Mouse(MouseOp op); void Missed(string s); }
 
 // ---------------------------------------------------------------- the engine: audio in, typed text out
 class Engine
 {
-    class Segment { public List<short> Pcm = new List<short>(); public bool HeadSent, Rejected, Called; public long Start; }
+    class Segment { public List<short> Pcm = new List<short>(); public bool HeadSent, Rejected, Called, Opened; public long Start; }
     class Job { public Segment Seg; public short[] Pcm; public bool Head; }
 
     public const int Frame = 480;                 // 30 ms at 16 kHz
@@ -247,18 +251,26 @@ class Engine
     {
         if (!on && j.Seg.Rejected) return;
         if (j.Head && on) return;                 // the full segment will be typed when it ends
-        string text = stt.Transcribe(j.Pcm);
+        string text = stt.Transcribe(j.Pcm, Mouse);
         lock (gate) if (muted || (on && !active && !mouse)) return;
         if (text.Length == 0) return;
         long until = Interlocked.Read(ref calledUntil);
         if (until >= 0) { j.Seg.Called = j.Seg.Start <= until; Interlocked.Exchange(ref calledUntil, -1); }
         if (j.Seg.Called && !Commands.StartsWithName(text)) text = "Siri, " + text;
-        if (!j.Head) { Process(text); return; }
+        if (!j.Head)
+        {
+            // The early look already acted on this "Siri, type", so only the words after it are left to type.
+            Hit open = j.Seg.Opened ? Commands.Find(text, true, false) : null;
+            if (open != null && open.Rule.Action == Do.Start) text = Capital(open.Rest);
+            Process(text); return;
+        }
         // Early look at a long utterance: ignore it, start now, or wait for the rest.
         if (!Commands.StartsWithName(text)) { lock (gate) j.Seg.Rejected = true; return; }
-        Hit h = Commands.Find(text, true);
-        if (h != null && h.Rule.Action == Do.Start) SetActive(true, false);
+        Hit h = Commands.Find(text, true, false);
+        if (h != null && h.Rule.Action == Do.Start) { j.Seg.Opened = true; SetActive(true, false); }
     }
+
+    static string Capital(string s) { return s.Length > 0 ? char.ToUpper(s[0]) + s.Substring(1) : s; }
 
     // Types the text and carries out any "Siri ..." commands in it, in order.
     public void Process(string text)
@@ -270,23 +282,29 @@ class Engine
             if (Mouse)
             {
                 List<MouseOp> ops = MouseWords.Parse(Commands.StripName(text));
-                Hit cmd = ops == null ? Commands.Find(text, false) : null;
+                Hit cmd = ops == null ? Commands.Find(text, false, false) : null;
                 if (cmd != null) ops = cmd.Before.Length > 0 ? MouseWords.Parse(cmd.Before) : null;
                 if (ops != null) foreach (MouseOp op in ops) if (!RunMouse(op)) return;
+                if (ops == null && (cmd == null || cmd.Before.Length > 0)) Missed(cmd == null ? text : cmd.Before);
                 if (cmd == null) return;
                 Run(cmd.Rule); text = cmd.Rest;
                 if (!Mouse && !Active) return;
-                if (Active && text.Length > 0) text = char.ToUpper(text[0]) + text.Substring(1);
+                if (Active) text = Capital(text);
                 continue;
             }
-            Hit h = Commands.Find(text, !on);
+            Hit h = Commands.Find(text, !on, on);
             if (h == null) { if (on) TypeText(text); return; }
             if (on) TypeText(h.Before);
             Run(h.Rule);
             if (on && !Active && !Mouse) return;  // stopped: drop anything said after it
-            text = h.Rest;
-            if (text.Length > 0) text = char.ToUpper(text[0]) + text.Substring(1);
+            text = Capital(h.Rest);
         }
+    }
+
+    void Missed(string s)
+    {
+        if (!Regex.IsMatch(s, @"\w")) return;
+        output.Missed(s); lock (gate) note = "? " + s;
     }
 
     bool RunMouse(MouseOp op) // false once mouse mode has been stopped
@@ -317,7 +335,7 @@ class Engine
             case Do.Help: Action w = HelpWanted; if (w != null) w(); return;
             case Do.Keys: output.Keys(r.Keys); break;
             case Do.Mouse: StartMouse(); return;
-            case Do.Point: output.Mouse(new MouseOp(r.Keys, 0, 0)); break;
+            case Do.Point: output.Mouse(MouseWords.Parse(r.Keys)[0]); break;
         }
         lastTyped = 0;
     }
@@ -429,6 +447,13 @@ class Keyboard : IOutput
         return Key(vk, 0, (ext ? 1u : 0u) | (up ? 2u : 0u));
     }
     public string Mouse(MouseOp op) { return Pointer.Do(op); }
+    // Things said in mouse mode that are not commands yet. Words only, never audio, and only from mouse mode.
+    public static readonly string MissedFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "missed-mouse-commands.txt");
+    public void Missed(string s)
+    {
+        try { File.AppendAllText(MissedFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "  " + s + "\r\n"); }
+        catch (IOException) { Log.Write("Could not write to missed-mouse-commands.txt."); }
+    }
     public static void Check(string chords) { foreach (string k in chords.Split((char)32, (char)43)) Code(k); }
     public void Keys(string chords) // "ctrl+a ctrl+c": hold, press, release, then the next one
     {
@@ -516,7 +541,7 @@ class TrayApp : ApplicationContext
         toggle = new MenuItem("", delegate { engine.SetActive(!engine.Active, true); });
         mute = new MenuItem("Microphone off", delegate { engine.Muted = !engine.Muted; });
         startup = new MenuItem("Start with Windows", delegate { SetStartup(!startup.Checked); });
-        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
+        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("Missed mouse commands", delegate { ShowMissed(); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
         tray.ContextMenu.Popup += delegate { startup.Checked = GetStartup(); };
         tray.DoubleClick += delegate { engine.SetActive(!engine.Active, true); };
         engine.Changed += delegate { try { overlay.BeginInvoke((Action)Refresh); } catch (InvalidOperationException) { } };
@@ -524,17 +549,22 @@ class TrayApp : ApplicationContext
         hotkey = new HotkeyWindow(); hotkey.Pressed = delegate { engine.SetActive(!engine.Active, true); };
         mic = new Mic(engine.Feed);
         Refresh(); tray.Visible = true;
-        tray.ShowBalloonTip(5000, "Dictate is ready", mic.Error ?? "Click where you want text, say \"Siri, dictate\", then talk. Say \"Siri, stop\" to finish, or \"Siri, help\" for every command.", mic.Error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        tray.ShowBalloonTip(5000, "Dictate is ready", mic.Error ?? "Click where you want text, say \"Siri, type\", then talk. Say \"Siri, stop\" to finish, or \"Siri, help\" for every command.", mic.Error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
     }
 
     void Refresh()
     {
         bool on = engine.Active, off = engine.Muted;
         tray.Icon = off ? offIcon : on || engine.Mouse ? liveIcon : idleIcon;
-        tray.Text = off ? "Dictate: microphone off" : engine.Mouse ? "Dictate: moving the mouse" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, dictate\"";
+        tray.Text = off ? "Dictate: microphone off" : engine.Mouse ? "Dictate: moving the mouse" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, type\"";
         toggle.Text = (on ? "Stop dictating" : "Start dictating") + (hotkey != null && hotkey.Ok ? "\tCtrl+Alt+D" : "");
         mute.Checked = off;
         if (engine.Called) overlay.Set("Yes?"); else if (engine.Mouse) overlay.Set(engine.Note ?? "Mouse"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
+    }
+    static void ShowMissed()
+    {
+        if (File.Exists(Keyboard.MissedFile)) Process.Start("notepad.exe", "\"" + Keyboard.MissedFile + "\"");
+        else MessageBox.Show("Nothing missed yet. Anything you say in mouse mode that is not a command will be listed here.", "Dictate");
     }
     Form help;
     void ShowHelp()
@@ -569,6 +599,7 @@ class Recorder : IOutput
 {
     public StringBuilder Sb = new StringBuilder();
     public void Type(string s) { Sb.Append(s); }
+    public void Missed(string s) { Sb.Append("{missed: " + s + "}"); }
     public string Mouse(MouseOp op) { if (op.Name != "warm" && op.Name != "drop") Sb.Append("<" + op + ">"); return null; }
     public void Keys(string k) { Keyboard.Check(k); Sb.Append("<" + k + ">"); }
     public void Backspace(int n) { Sb.Length = Math.Max(0, Sb.Length - n); }
@@ -619,7 +650,7 @@ static class Tests
         foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
         {
             n++; if (r.Action == Do.Keys) Keyboard.Check(r.Keys);
-            Hit h = Commands.Find("Siri, " + p + ".", true);
+            Hit h = Commands.Find("Siri, " + p + ".", true, false);
             if (h == null || h.Rule != r) { bad++; Say("WRONG RULE: " + p + " -> " + (h == null ? "none" : h.Rule.Help)); }
         }
         foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
@@ -657,6 +688,17 @@ static class Tests
                         if (Pointer.WindowUnder() != h) { safe = false; break; }
                         notes += op + ":" + Pointer.Do(new MouseOp(op, 0, 0)) + " "; Thread.Sleep(150);
                     }
+                }
+                catch (Exception e) { bad = e; }
+                try
+                {
+                    Rectangle all = Screen.PrimaryScreen.Bounds;
+                    foreach (string w in new string[] { "top left", "top middle", "top right", "bottom right", "bottom middle screen", "bottom left", "middle of the screen" })
+                    {
+                        Pointer.Do(MouseWords.Parse(w)[0]); Point q = Pointer.Position;
+                        notes += "| " + w + "=" + q.X + "," + q.Y + " ";
+                    }
+                    notes += "| form sees screen " + all.Width + "x" + all.Height;
                 }
                 catch (Exception e) { bad = e; }
                 f.BeginInvoke((Action)f.Close);

@@ -9,3 +9,4 @@ whisper-unpacked/
 # Local output
 errors.log
 test-output.txt
+missed-mouse-commands.txt
