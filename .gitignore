@@ -1,0 +1,11 @@
+# Downloaded or built by setup.ps1
+Dictate.exe
+model.bin
+whisper/
+whisper-unpacked/
+*.zip
+*.part
+
+# Local output
+errors.log
+test-output.txt
