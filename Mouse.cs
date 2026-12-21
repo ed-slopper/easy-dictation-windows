@@ -154,6 +154,8 @@ static class Pointer
         SetCursorPos(to.X, to.Y);
     }
 
+    public static void To(Point p) { visited.Clear(); Glide(p); }
+
     static string Snap(Point p)
     {
         if (visited.Count == 0) anchor = p;
@@ -181,14 +183,17 @@ static class Pointer
     static readonly ControlType[] Kinds = { ControlType.Button, ControlType.Hyperlink, ControlType.CheckBox, ControlType.RadioButton, ControlType.MenuItem,
         ControlType.TabItem, ControlType.ComboBox, ControlType.Edit, ControlType.ListItem, ControlType.SplitButton, ControlType.TreeItem };
 
+    static readonly ControlType[] Words = { ControlType.Text, ControlType.Image, ControlType.Group, ControlType.HeaderItem, ControlType.DataItem };
+
     // Everything clickable and visible in one window, from Windows' accessibility information.
-    public static List<Target> Scan(IntPtr window)
+    public static List<Target> Scan(IntPtr window) { return Scan(window, false); }
+    public static List<Target> Scan(IntPtr window, bool text) // text: plain words and pictures instead of clickable things
     {
         List<Target> list = new List<Target>(); RECT r;
         if (window == IntPtr.Zero || !GetWindowRect(window, out r)) return list;
         Rectangle win = Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
         List<Condition> any = new List<Condition>();
-        foreach (ControlType k in Kinds) any.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, k));
+        foreach (ControlType k in text ? Words : Kinds) any.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, k));
         Condition want = new AndCondition(new OrCondition(any.ToArray()), new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsEnabledProperty, true));
         CacheRequest cache = new CacheRequest(); cache.AutomationElementMode = AutomationElementMode.None;
         cache.Add(AutomationElement.BoundingRectangleProperty); cache.Add(AutomationElement.NameProperty);

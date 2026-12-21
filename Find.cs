@@ -1,0 +1,136 @@
+// "Go to home": moves the cursor to a button, link or piece of text on screen, by name.
+// Names come from the program itself where possible. Otherwise Windows' built-in text reader looks at a picture of
+// the window, which stays in memory only and never leaves the PC.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+static class OnScreen
+{
+    static string lastSaid = ""; static readonly List<Point> tried = new List<Point>();
+
+    public static string Go(string what, bool click)
+    {
+        IntPtr w = Apps.Front(); if (w == IntPtr.Zero) return "No window";
+        // Saying the same thing again moves on to the next match.
+        string said = Apps.Norm(what); bool again = said == lastSaid && tried.Count > 0 && Near(tried[tried.Count - 1], Pointer.Position);
+        if (!again) tried.Clear(); lastSaid = said;
+
+        // "Go to Discord": programs come first, then whatever is on screen.
+        if (!click && Apps.IsProgram(what)) { tried.Clear(); return Apps.Do("open", what); }
+        Pointer.Target t = Named(w, what, 70) ?? Read(w, what);
+        if (t == null && !click && !again && Apps.Exists(what)) return Apps.Do("open", what); // perhaps a misheard program name
+        if (t == null) { tried.Clear(); return "Can't find " + what; }
+        tried.Add(t.Center); Pointer.To(t.Center);
+        if (click) { Thread.Sleep(60); Pointer.Do(new MouseOp("click", 0, 0)); }
+        return t.Name;
+    }
+    static bool Near(Point a, Point b) { return Math.Abs(a.X - b.X) < 6 && Math.Abs(a.Y - b.Y) < 6; }
+
+    // 100 is a perfect match; below 70 is not trusted.
+    public static int Score(string said, string name)
+    {
+        string s = Apps.Norm(said), shorter = Regex.Replace(Regex.Replace(s, @"^(?:the|my|a) ", ""), @" (?:button|link|icon|menu|box|bar|field|page|text|word|words|section|option)$", "");
+        int best = 0;
+        foreach (string x in new string[] { s, shorter })
+        {
+            best = Math.Max(best, Apps.Score(x, name));
+            if (x.IndexOf(' ') > 0) best = Math.Max(best, (int)(0.85 * Tabs.Score(x, name))); // most of the words, in any order
+        }
+        return best;
+    }
+    static Pointer.Target Pick(List<Pointer.Target> all, string what, int least)
+    {
+        Pointer.Target best = null; double top = 0; Point from = Pointer.Position;
+        foreach (Pointer.Target t in all)
+        {
+            if (string.IsNullOrWhiteSpace(t.Name)) continue;
+            int s = Score(what, t.Name); if (s < least) continue;
+            bool seen = false; foreach (Point p in tried) if (Near(p, t.Center)) seen = true; if (seen) continue;
+            double v = s - Math.Min(0.9, Math.Sqrt(Math.Pow(t.Center.X - from.X, 2) + Math.Pow(t.Center.Y - from.Y, 2)) / 10000); // nearest wins a tie
+            if (v > top) { top = v; best = t; }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------ names the program shares with Windows
+    static List<Pointer.Target> ScanSafely(IntPtr w, bool text)
+    {
+        List<Pointer.Target> r = null;
+        Thread t = new Thread(delegate() { try { Pointer.RealPixels(); r = Pointer.Scan(w, text); } catch (Exception e) { Log.Write("Reading names: " + e.GetType().Name); } });
+        t.IsBackground = true; t.Start(); t.Join(4000); return r ?? new List<Pointer.Target>();
+    }
+    public static Pointer.Target Named(IntPtr w, string what, int least)
+    {
+        List<Pointer.Target> all = ScanSafely(w, false);
+        if (all.Count < 25) foreach (Apps.Win o in Apps.Open()) if (o.Handle == w && Tabs.IsBrowser(o)) { Thread.Sleep(500); all = ScanSafely(w, false); } // browsers need asking twice
+        return Pick(all, what, least) ?? Pick(ScanSafely(w, true), what, least);
+    }
+
+    // ------------------------------------------------ reading the picture
+    public static Pointer.Target Read(IntPtr w, string what)
+    {
+        Apps.RECT r; if (Apps.DwmGetWindowAttribute(w, 9, out r, 16) != 0 && !Apps.GetWindowRect(w, out r)) return null;
+        try { return Pick(Phrases(Words(Rectangle.FromLTRB(r.L, r.T, r.R, r.B)), Apps.Norm(what).Split(' ').Length), what, 70); }
+        catch (Exception e) { Log.Write("Reading the screen: " + (e.InnerException ?? e).GetType().Name); return null; }
+    }
+    // Runs of neighbouring words, about as long as what was said.
+    static List<Pointer.Target> Phrases(List<List<Pointer.Target>> lines, int count)
+    {
+        List<Pointer.Target> l = new List<Pointer.Target>();
+        foreach (List<Pointer.Target> line in lines)
+            for (int i = 0; i < line.Count; i++)
+            {
+                Rectangle box = line[i].Box; string name = "";
+                for (int j = i; j < line.Count && j <= i + count; j++)
+                {
+                    box = Rectangle.Union(box, line[j].Box); name = (name + " " + line[j].Name).Trim();
+                    l.Add(new Pointer.Target { Box = box, Name = name });
+                }
+            }
+        return l;
+    }
+    static Type Wrt(string name, string home) { return Type.GetType(name + ", " + home + ", ContentType=WindowsRuntime", true); }
+    static List<List<Pointer.Target>> Words(Rectangle area)
+    {
+        List<List<Pointer.Target>> lines = new List<List<Pointer.Target>>();
+        area.Intersect(System.Windows.Forms.SystemInformation.VirtualScreen); if (area.Width < 10 || area.Height < 10) return lines;
+        int zoom = area.Width <= 2600 && area.Height <= 2600 ? 2 : 1; // small text reads better enlarged
+        byte[] px; int W = area.Width * zoom, H = area.Height * zoom;
+        using (Bitmap shot = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb)) using (Bitmap big = new Bitmap(W, H, PixelFormat.Format32bppRgb))
+        {
+            using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+            using (Graphics g = Graphics.FromImage(big)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(shot, 0, 0, W, H); }
+            BitmapData d = big.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            px = new byte[W * H * 4]; for (int y = 0; y < H; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), px, y * W * 4, W * 4);
+            big.UnlockBits(d);
+        }
+        Type buf = Type.GetType("System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions, System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089", true);
+        object data = buf.GetMethod("AsBuffer", new Type[] { typeof(byte[]) }).Invoke(null, new object[] { px });
+        Type image = Wrt("Windows.Graphics.Imaging.SoftwareBitmap", "Windows.Graphics.Imaging"), format = Wrt("Windows.Graphics.Imaging.BitmapPixelFormat", "Windows.Graphics.Imaging");
+        object bitmap = null;
+        foreach (MethodInfo m in image.GetMethods()) if (m.Name == "CreateCopyFromBuffer" && m.GetParameters().Length == 4) bitmap = m.Invoke(null, new object[] { data, Enum.ToObject(format, 87), W, H });
+        Type engine = Wrt("Windows.Media.Ocr.OcrEngine", "Windows.Media.Ocr");
+        object reader = engine.GetMethod("TryCreateFromUserProfileLanguages").Invoke(null, null); if (reader == null) throw new NotSupportedException();
+        object result = Media.Wait(engine.GetMethod("RecognizeAsync").Invoke(reader, new object[] { bitmap }), Wrt("Windows.Media.Ocr.OcrResult", "Windows.Media.Ocr"));
+        Type lt = Wrt("Windows.Media.Ocr.OcrLine", "Windows.Media.Ocr"), wt = Wrt("Windows.Media.Ocr.OcrWord", "Windows.Media.Ocr");
+        foreach (object line in (IEnumerable)Wrt("Windows.Media.Ocr.OcrResult", "Windows.Media.Ocr").GetProperty("Lines").GetValue(result, null))
+        {
+            List<Pointer.Target> words = new List<Pointer.Target>();
+            foreach (object word in (IEnumerable)lt.GetProperty("Words").GetValue(line, null))
+            {
+                object b = wt.GetProperty("BoundingRect").GetValue(word, null); Type rt = b.GetType();
+                Func<string, double> v = delegate(string k) { return Convert.ToDouble(rt.GetProperty(k).GetValue(b, null)) / zoom; };
+                words.Add(new Pointer.Target { Name = (string)wt.GetProperty("Text").GetValue(word, null), Box = new Rectangle(area.X + (int)v("X"), area.Y + (int)v("Y"), (int)v("Width"), (int)v("Height")) });
+            }
+            lines.Add(words);
+        }
+        return lines;
+    }
+}

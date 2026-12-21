@@ -50,7 +50,7 @@ static class Commands
         new Rule("Stop dictating", "stop|stop dictating|stop dictation|stop dictate|stop listening|stop typing|stop writing|stop it|stop that|stop recording|stop talking|please stop|" +
             "end|end dictation|end dictating|end dictate|end it|end listening|finish|finished|finish dictation|done|i'm done|im done|i am done|all done|we're done|we are done|" +
             "that's all|thats all|that is all|that's it|thats it|that is it|that's enough|that is enough|enough|quit|quit it|quit dictation|quit dictating|quit listening|exit|exit dictation|" +
-            "cancel|cancel dictation|pause|pause dictation|close dictation|shut up|shut it|shut it up|shut the hell up|shut your mouth|shut down|shush|hush|quiet|be quiet|silence|zip it|" +
+            "cancel|cancel dictation|pause dictation|close dictation|shut up|shut it|shut it up|shut the hell up|shut your mouth|shut down|shush|hush|quiet|be quiet|silence|zip it|" +
             "knock it off|cut it out|give it a rest|go away|go to sleep|sleep|turn off|turn it off|off|never mind|nevermind|goodbye|good bye|bye|bye bye|thank you|thanks|" +
             // How the speech engine tends to mishear "end dictation" and "shut it"
             "and dictation|n dictation|en dictation|in dictation|an dictation|ending dictation|endictation|indictation|entictation|antictation|intictation|anti dictation|and dictating|shut in|shutup", Do.Stop),
@@ -80,12 +80,12 @@ static class Commands
         new Rule("Paste without formatting", "paste plain|paste plain text|paste as plain text|paste without formatting", "ctrl+shift+v"),
         new Rule("Cut what's highlighted", "cut|cut it|cut that|cut this|cut selection", "ctrl+x"),
         new Rule("Select everything and cut it", "cut all|cut everything", "ctrl+a ctrl+x"),
-        new Rule("Delete everything in the box", "clear|clear all|clear everything|delete all|delete it all|delete all of it|delete all text|delete all the text|delete everything|erase all|erase it all|erase everything|empty the box", "ctrl+a delete"),
+        new Rule("Delete everything in the text box", "delete|delete this|delete text|delete the text|delete text box|delete the text box|clear|clear this|clear text|clear the text|clear text box|clear the text box|clear all|clear everything|delete all|delete it all|delete all of it|delete all text|delete all the text|delete everything|erase all|erase it all|erase everything|empty the box", Do.App, "clear"),
         new Rule("Undo", "undo|undo it|undo this", "ctrl+z"),
         new Rule("Redo", "redo|redo it|redo that", "ctrl+y"),
         new Rule("Delete the previous word", "delete word|delete the word|delete last word|delete the last word|erase word", "ctrl+backspace"),
         new Rule("Backspace", "backspace|back space", "backspace"),
-        new Rule("Delete", "delete|press delete", "delete"),
+        new Rule("Press the Delete key", "press delete|hit delete|delete key", "delete"),
 
         new Rule("Bold", "bold|make it bold", "ctrl+b"),
         new Rule("Italic", "italic|italics|make it italic", "ctrl+i"),
@@ -131,10 +131,12 @@ static class Commands
         new Rule("This window on the bottom half", "split bottom|split down|snap bottom|bottom half", Do.App, "bottomhalf"),
         new Rule("This window and the last one, side by side", "split screen|split|split screens|split the screen|split it|side by side", Do.App, "split"),
         new Rule("Move this window to the next monitor", "next monitor|other monitor|move to other monitor|other screen|next screen", "win+shift+right"),
-        new Rule("Full screen on or off", "full screen|fullscreen|exit full screen", "f11"),
+        new Rule("Full screen on or off", "full screen|go full screen|make it full screen|make this full screen|enter full screen|exit full screen|leave full screen|close full screen|turn on full screen|turn off full screen|toggle full screen|full screen mode|full screen on|full screen off|fullscreen|go fullscreen|make it fullscreen|make this fullscreen|enter fullscreen|exit fullscreen|leave fullscreen|close fullscreen|turn on fullscreen|turn off fullscreen|toggle fullscreen|fullscreen mode|fullscreen on|fullscreen off|f11|f 11|press f11|press f 11|f eleven", "f11"),
         new Rule("List your programs", "list programs|list apps|list my programs|list my apps|show programs|show my programs|what programs do i have|what can you open", Do.AppList),
         new Rule("Take a screenshot", "screenshot|screen shot|take a screenshot|take screenshot", "win+shift+s"),
-        new Rule("Play or pause music", "play|play music|pause music|pause the music|play pause", "playpause"),
+        new Rule("Play the video you're looking at", "play|play it|play this|play that|play video|play the video|play this video|play music|play the music|press play|hit play|resume|resume video|resume the video|unpause|un pause|unpause it|unpause the video|continue video|continue the video|keep playing|start the video", Do.App, "play"),
+        new Rule("Pause the video you're looking at", "pause|pause it|pause this|pause that|pause video|pause the video|pause this video|pause music|pause the music|press pause|hit pause|stop video|stop the video|stop this video|stop music|stop the music|stop playing|paws|pass the video|pass video|paws the video", Do.App, "pause"),
+        new Rule("The keyboard's play/pause key", "play pause|media key", "playpause"),
         new Rule("Next song", "next song|next track|skip song|skip this song", "nexttrack"),
         new Rule("Previous song", "previous song|previous track|last song", "prevtrack"),
         new Rule("Volume up", "volume up|turn it up|louder", "volumeup volumeup volumeup"),
@@ -160,11 +162,15 @@ static class Commands
         new NamedRule("Browser tab by number", "go to the fourth tab|last tab|tab three", "tab", "(?:" + GoTo + @")?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+tab|tab\W+(?:number\W+)?(?<a>" + Count + "))"),
         new NamedRule("Browser tab by name", "go to the YouTube tab|go to the tab called music", "tab", GoTo + @"(?:tab\W+(?:called\W+|named\W+|with\W+|about\W+|that says\W+)?(?<a>[^,;:!?|]{1,60}?)|(?<a>[^,;:!?|]{1,60}?)\W+tab)"),
         new NamedRule("Two programs side by side", "split Claude and Brave|split screen with Claude", "pair", @"(?:split|side by side)\W+(?:the\W+)?(?:screens?\W+)?(?:(?:between\W+|with\W+)?" + A + @"\W+(?:and|with|next to|beside)\W+|with\W+)" + B),
-        new NamedRule("Switch to a program, or open it", "open Claude|open browser|switch to Discord", "open", @"(?:please\W+)?(?:open up|open|opened|opens|opening|pin|launch|switch over to|switched over to|switch to|switched to|switch|tab over to|tab to|go to|bring up|pull up|focus on|focus|run|start|show me|show)\W+" + A),
+        new NamedRule("Switch to a program, or open it", "open Claude|open browser|switch to Discord", "open", @"(?:please\W+)?(?:open up|open|opened|opens|opening|pin|launch|switch over to|switched over to|switch to|switched to|switch|tab over to|tab to|bring up|pull up|focus on|focus|run|start|show me|show)\W+" + A),
+        new NamedRule("Move the mouse to a button, link or word on screen", "go to home|find settings", "goto", @"(?:(?:go|goto|move|jump|point)\W+(?:over\W+)?(?:to|too|two)|goto|(?:move\W+)?(?:the\W+)?(?:mouse|cursor)\W+to|find|look for|hover over|hover on|where is|where's)\W+(?:the\W+)?" + A),
+        new NamedRule("Click a button, link or word on screen", "click home|press sign in", "clickon", @"(?:click|clicked|press|hit|tap|push|select|choose)\W+(?:on\W+)?(?:the\W+)?" + A),
         new NamedRule("Minimize a program", "minimize Claude", "minimize", @"(?:minimize|minimise|hide)\W+" + A),
         new NamedRule("Maximize a program", "maximize Claude", "maximize", @"(?:maximize|maximise)\W+" + A),
+        new NamedRule("Forget a learned program name", "forget Brave browser", "forget", @"(?:forget|unlearn)\W+" + A),
         new NamedRule("Close a program", "close Notepad", "close", @"close\W+" + A)
     };
+    static bool AnyName(Rule r) { return r.Keys == "tab" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
     public static Func<string, bool> AppExists = Apps.Exists;
 
     static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"
@@ -200,8 +206,10 @@ static class Commands
         List<MouseOp> ops = MouseWords.Parse(s);
         if (ops != null) { foreach (MouseOp o in ops) plan.Add(o); return plan; }
         Hit h = At(s, 0, s.Length - s.TrimStart(' ', ',', '.', '-').Length, false);
+        // "Click, enter" is two commands, but "click home" is one.
+        if (h != null && h.Rule.Keys == "clickon" && Regex.IsMatch(s, @"^\W*\w+(?:[,.;!?]|\W+enter\W*$)", RegexOptions.IgnoreCase)) h = null;
         // Everyday words such as "thank you" or "listen" need "Siri" in front; "stop" and "done" are mouse words already.
-        if (h != null && h.Rule.Action != Do.Stop && (h.Arg == null || h.Rule.Keys == "tab" || AppExists(h.Arg)))
+        if (h != null && h.Rule.Action != Do.Stop && (h.Arg == null || AnyName(h.Rule) || AppExists(h.Arg)))
         {
             if (h.Rule.Action == Do.Start) { if (Regex.IsMatch(s, @"^\W*(?:type|typing|start typing)\b", RegexOptions.IgnoreCase)) { plan.Add(h); return plan; } }
             else
@@ -230,8 +238,13 @@ static class Commands
             Match a = n.Match.Match(tail); if (!a.Success) continue;
             string name = a.Groups["b"].Success ? a.Groups["a"].Value.Trim() + "|" + a.Groups["b"].Value.Trim() : a.Groups["a"].Value.Trim();
             // While typing, "Siri, open the door" is only a command if there is such a program.
-            if (typing && n.Rule.Keys != "tab" && !AppExists(name)) continue;
+            if (typing && !AnyName(n.Rule) && !AppExists(name)) continue;
             best = n.Rule; len = a.Length; arg = name; break;
+        }
+        if (best == null) // "Brave browser" on its own, once "go to Brave browser" has worked
+        {
+            string program; int n = Learned.Match(tail, out program);
+            if (n > 0) { foreach (NamedRule r in Named) if (r.Rule.Keys == "open") best = r.Rule; len = n; arg = program; }
         }
         if (best == null)
         {

@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Automation;
 using Microsoft.Win32;
 
 static class Apps
@@ -81,10 +82,11 @@ static class Apps
         }, IntPtr.Zero);
         return l;
     }
+    public static bool SeeHidden;                 // only for a self test that keeps its window out of the way
     static bool IsAppWindow(IntPtr h)
     {
         if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero || (GetWindowLong(h, -20) & 0x80) != 0 || GetWindowTextLength(h) == 0) return false;
-        int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return false;
+        int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0 && !SeeHidden) return false;
         StringBuilder c = new StringBuilder(64); GetClassName(h, c, 64); string n = c.ToString();
         return n != "Progman" && n != "WorkerW" && n != "Shell_TrayWnd" && n != "Windows.UI.Core.CoreWindow";
     }
@@ -162,6 +164,15 @@ static class Apps
         if (openOnly && f.Window == null) return null;
         return f;
     }
+    // True only when the program's name really contains the words, so "explore" on a web page is not File Explorer.
+    public static bool IsProgram(string spoken)
+    {
+        Found f = Find(spoken, false, 80); if (f == null) return false;
+        List<string> names = new List<string>(); if (f.App != null) names.Add(f.App.Name); if (f.Window != null) names.AddRange(f.Window.Names);
+        string said = Said(spoken);
+        foreach (string n in names) if (Score(said, n) >= 98 || (" " + Norm(n) + " ").Contains(" " + said + " ")) return true;
+        return false;
+    }
     public static bool Exists(string spoken)
     {
         foreach (string s in spoken.Split((char)124)) if (s.Length > 0 && Find(s, false, 65) == null) return false;
@@ -178,10 +189,20 @@ static class Apps
             Found f = Find(what, false, 65);
             if (f == null && (DateTime.Now - loaded).TotalSeconds > 30) { Load(); f = Find(what, false, 65); } // maybe just installed
             if (f == null) return "Can't find " + what;
-            if (f.Window != null) { Focus(f.Window.Handle); return f.Name; }
-            Launch(f.App); return "Opening " + f.Name;
+            // Remember the name for next time, unless it was only a rough guess.
+            string known = Find(what, false, 78) != null && Learned.Add(what, f.Name) ? " (learned)" : "";
+            if (f.Window != null) { Focus(f.Window.Handle); return f.Name + known; }
+            Launch(f.App); return "Opening " + f.Name + known;
         }
+        if (verb == "clear")
+        {
+            if (!InText()) return "Not in a text box";
+            Keyboard.Press("ctrl+a delete"); return null;
+        }
+        if (verb == "forget") return Learned.Forget(what) ? "Forgot " + what : "Never learned " + what;
         if (verb == "tab") return Tabs.Go(what);
+        if (verb == "goto" || verb == "clickon") return OnScreen.Go(what, verb == "clickon");
+        if (verb == "play" || verb == "pause") return Media.Do(verb);
         if (verb == "pair")
         {
             string[] n = what.Split((char)124); IntPtr a, b;
@@ -213,6 +234,18 @@ static class Apps
                 Place(h, 0, 0, 0.5, 1); return "Only one window open";
         }
         return null;
+    }
+    // "Select all, delete" in File Explorer would delete every file, so check what has the focus first.
+    static bool InText()
+    {
+        StringBuilder cls = new StringBuilder(64); GetClassName(Native.GetForegroundWindow(), cls, 64); string c = cls.ToString();
+        bool files = c == "CabinetWClass" || c == "ExploreWClass" || c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "#32770"; // the last is open and save boxes
+        ControlType k = null;
+        Thread t = new Thread(delegate() { try { k = AutomationElement.FocusedElement.Current.ControlType; } catch (Exception) { } });
+        t.IsBackground = true; t.Start(); t.Join(2000);
+        if (k == ControlType.Edit || k == ControlType.ComboBox || k == ControlType.Document) return true;
+        // Some editors describe themselves loosely; allow those, but never lists of things or a window that shows files.
+        return !files && (k == ControlType.Group || k == ControlType.Text || k == ControlType.Custom || k == ControlType.Pane);
     }
     static void Launch(App a) { Process.Start("explorer.exe", "\"shell:AppsFolder\\" + a.Id + "\""); }
     static IntPtr Bring(string name) // the program's window, starting it first if needed

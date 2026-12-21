@@ -27,6 +27,8 @@ static class Program
         if (args.Length > 0 && args[0] == "--windows") return Tests.Windowing(args.Length > 1);
         if (args.Length > 0 && args[0] == "--tabs") return Tests.BrowserTabs(args);
         if (args.Length > 0 && args[0] == "--hold") return Tests.Hold();
+        if (args.Length > 0 && args[0] == "--media") return Tests.Video(args[1]);
+        if (args.Length > 0 && args[0] == "--find") return Tests.Finding(args.Length > 1 ? args[1] : null);
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
         if (args.Length > 0 && args[0] == "--overlay") return Tests.ShowOverlay();
@@ -89,7 +91,14 @@ class Whisper : IDisposable
     }
 
     // Single short words are easily misheard, so in mouse mode the engine is told which ones to expect.
-    const string MouseHint = "Up. Down. Left. Right. Up a little. Closer. Click. Top left. Bottom middle. Scroll down. Enter. Copy. Paste. Open Claude. Type. Stop.";
+    const string MouseHint = "Up. Down. Left. Right. Up a little. Closer. Click. Top left. Bottom middle. Scroll down. Play. Pause. Enter. Copy. Paste. Open Claude. Type. Stop.";
+
+    static string Hint() // plus the program names it has learned
+    {
+        string h = MouseHint; string[] l = Learned.List();
+        for (int i = 0; i < l.Length && i < 12; i++) h += " " + char.ToUpper(l[i][0]) + l[i].Substring(1) + ".";
+        return Regex.Replace(h, @"[^\w .,-]", "");
+    }
 
     public string Transcribe(short[] pcm, bool mouse)
     {
@@ -100,7 +109,7 @@ class Whisper : IDisposable
         const string b = "----dictate7d9f";
         w.Write(Encoding.ASCII.GetBytes("--" + b + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" + b +
             "\r\nContent-Disposition: form-data; name=\"temperature\"\r\n\r\n0.0\r\n--" + b +
-            (mouse ? "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n" + MouseHint + "\r\n--" + b : "") +
+            (mouse ? "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n" + Hint() + "\r\n--" + b : "") +
             "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
         w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
         w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(16000); w.Write(32000); w.Write((short)2); w.Write((short)16);
@@ -433,7 +442,7 @@ class Engine
                 return;
             case Do.Keys: Emit(null, delegate { output.Keys(r.Keys); lastTyped = 0; }); return;
             case Do.Point: Emit(null, delegate { output.Mouse(MouseWords.Parse(r.Keys)[0]); lastTyped = 0; }); return;
-            case Do.App: Emit(null, delegate { string said = output.App(r.Keys, hit.Arg); if (said != null && Notice != null) Notice(said); lastTyped = 0; }); return;
+            case Do.App: Emit(null, delegate { string said = output.App(r.Keys, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); lastTyped = 0; }); return;
         }
     }
 }
@@ -697,7 +706,9 @@ class TrayApp : ApplicationContext
     Form help;
     void ShowApps()
     {
-        StringBuilder b = new StringBuilder("Say \"Siri, open\" and any of these.\r\n\r\n");
+        StringBuilder b = new StringBuilder(); string[] known = Learned.List();
+        if (known.Length > 0) b.Append("Learned: say \"Siri\" and just the name (in mouse mode, only the name).\r\n\r\n" + string.Join("\r\n", known) + "\r\n\r\n");
+        b.Append("Say \"Siri, open\" and any of these.\r\n\r\n");
         foreach (Apps.App a in Apps.All()) b.Append(a.Name).Append("\r\n");
         ShowText("Programs I can open", b.ToString());
     }
@@ -751,6 +762,7 @@ static class Tests
     {
         try
         {
+            Learned.Save = false; Learned.Add("Brave browser", "Brave"); Learned.Add("Discord", "Discord"); Learned.Add("Claude", "Claude");
             Engine.GateOff = Environment.GetEnvironmentVariable("DICTATE_GATEOFF") == "1";
             using (Whisper w = new Whisper())
             {
@@ -783,7 +795,7 @@ static class Tests
     // Checks every phrase in the command table, then each line of a file: "on|text|expected result".
     public static int Text(string file)
     {
-        int bad = 0, n = 0;
+        int bad = 0, n = 0; Learned.Save = false; Learned.Add("Brave browser", "Brave"); Learned.Add("cloud", "Claude");
         Commands.AppExists = delegate(string s) { return Regex.IsMatch(s, @"^\|?(claude|brave|browser|discord)(\|(claude|brave))?$", RegexOptions.IgnoreCase); };
         foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
         {
@@ -861,7 +873,7 @@ static class Tests
         for (int i = 1; i < args.Length; i++)
         {
             sw.Restart(); Apps.Found f = Apps.Find(args[i], false, 65);
-            Say(args[i] + " -> " + (f == null ? "nothing" : (f.Window != null ? "switch to " : "start ") + f.Name) + " (" + sw.ElapsedMilliseconds + "ms)");
+            Say(args[i] + (Apps.IsProgram(args[i]) ? " [go to: program]" : " [go to: screen]") + " -> " + (f == null ? "nothing" : (f.Window != null ? "switch to " : "start ") + f.Name) + " (" + sw.ElapsedMilliseconds + "ms)");
         }
         return Done(0);
     }
@@ -872,6 +884,8 @@ static class Tests
     {
         Pointer.RealPixels(); IntPtr front = Native.GetForegroundWindow(); Exception bad = null; bool ok = true;
         Form a = new Form(), b = new Form(); a.Text = "Zebra Alpha"; b.Text = "Walrus Beta"; a.Size = b.Size = new Size(500, 300);
+        RichTextBox box = new RichTextBox(); box.Dock = DockStyle.Top; box.Height = 80; box.Text = "line one\nline two"; a.Controls.Add(box);
+        ListBox items = new ListBox(); items.Dock = DockStyle.Bottom; items.Items.Add("one"); items.SelectedIndex = 0; a.Controls.Add(items);
         a.Shown += delegate
         {
             b.Show(); IntPtr ha = a.Handle, hb = b.Handle;
@@ -881,7 +895,20 @@ static class Tests
                 {
                     Pointer.RealPixels(); Thread.Sleep(500);
                     Action<string, bool> check = delegate(string n, bool v) { Say((v ? "ok   " : "FAIL ") + n); ok &= v; };
+                    string got; check("not learned yet", Learned.Match("zebra alpha", out got) == 0);
                     Apps.Do("open", "zebra alpha"); Thread.Sleep(200); check("switch to a window", Native.GetForegroundWindow() == ha);
+                    if (Native.GetForegroundWindow() == ha)
+                    {
+                        a.Invoke((Action)delegate { items.Focus(); }); Thread.Sleep(200); string no = Apps.Do("clear", null); Thread.Sleep(200);
+                        check("delete refuses in a list", no != null);
+                        a.Invoke((Action)delegate { box.Focus(); }); Thread.Sleep(200); string yes = Apps.Do("clear", null); Thread.Sleep(300);
+                        string left = null; a.Invoke((Action)delegate { left = box.Text; }); check("delete empties a text box", yes == null && left == "");
+                    }
+                    else { ok = false; Say("FAIL test window lost focus"); }
+                    check("learned it", Learned.Match("Zebra Alpha.", out got) > 0); check("not in the middle of a sentence", Learned.Match("zebra alpha is nice", out got) == 0);
+                    Apps.Do("open", "wolrus bita"); check("sound-alikes are learned", Learned.Match("wolrus bita", out got) > 0);
+                    string rough = Apps.Do("open", "zebna alfha"); check("rough guesses open but are not learned", !rough.StartsWith("Can't") && Learned.Match("zebna alfha", out got) == 0);
+                    Apps.Do("forget", "zebra alpha"); check("forgot it", Learned.Match("zebra alpha", out got) == 0);
                     Apps.Do("open", "walrus beta"); Thread.Sleep(200); check("switch to the other", Native.GetForegroundWindow() == hb);
                     if (Native.GetForegroundWindow() == hb)
                     {
@@ -947,6 +974,68 @@ static class Tests
         o.Sb.Length = 0; Typist.Key(); e.Process("Words."); e.Muted = true; Thread.Sleep(3400); check("microphone off drops waiting text", "");
         e.Muted = false; e.StartMouse(); Typist.Key(); e.Process("Click."); check("mouse mode is not held up", "<click>");
         Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
+    }
+
+    // Plays and pauses the video in one test window, found by its title, without bringing it to the front.
+    public static int Video(string marker)
+    {
+        Apps.Win w = null; bool ok = true; Apps.SeeHidden = true;
+        for (int i = 0; i < 40 && w == null; i++) { foreach (Apps.Win o in Apps.Open()) if (Tabs.IsBrowser(o) && o.Title.Contains(marker)) w = o; if (w == null) Thread.Sleep(250); }
+        if (w == null) { Say("FAIL no test window"); return Done(1); }
+        Tabs.Only = w.Handle; Thread.Sleep(1500);
+        string[] steps = { "play", "play", "pause", "pause", "play", "pause" }, want = { "playing", "playing", "paused", "paused", "playing", "paused" };
+        for (int i = 0; i < steps.Length; i++)
+        {
+            string note; Stopwatch sw = Stopwatch.StartNew(); bool did = Media.In(w, steps[i], out note); long ms = sw.ElapsedMilliseconds; Thread.Sleep(700);
+            string now = ""; foreach (Apps.Win o in Apps.Open()) if (o.Handle == w.Handle) now = o.Title;
+            bool good = did && now.Contains(want[i]); ok &= good; Say((good ? "ok   " : "FAIL ") + steps[i] + " -> " + now + " (" + ms + "ms) " + note);
+        }
+        Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
+    }
+
+    class Quiet : Form { protected override bool ShowWithoutActivation { get { return true; } } }
+    // Looks for things in its own window, some of them only painted, so they have to be read. Moves nothing.
+    // With a marker, looks in the browser window with that title instead.
+    public static int Finding(string marker)
+    {
+        bool ok = true; Pointer.RealPixels();
+        Action<string, IntPtr, string, bool, string> check = delegate(string label, IntPtr h, string what, bool read, string want)
+        {
+            Stopwatch sw = Stopwatch.StartNew(); Pointer.Target t = read ? OnScreen.Read(h, what) : OnScreen.Named(h, what, 70); long ms = sw.ElapsedMilliseconds;
+            Apps.RECT r; Apps.GetWindowRect(h, out r); string got = t == null ? "nothing" : t.Name + " @" + (t.Center.X - r.L) + "," + (t.Center.Y - r.T);
+            bool good = want == null ? t == null : t != null && got.StartsWith(want); ok &= good; Say((good ? "ok   " : "FAIL ") + label + " " + what + " -> " + got + " (" + ms + "ms)");
+        };
+        if (marker != null)
+        {
+            Apps.Win w = null; for (int i = 0; i < 40 && w == null; i++) { foreach (Apps.Win o in Apps.Open()) if (Tabs.IsBrowser(o) && o.Title.Contains(marker)) w = o; if (w == null) Thread.Sleep(250); }
+            if (w == null) { Say("FAIL no test window"); return Done(1); }
+            Thread.Sleep(1000);
+            foreach (string s in new string[] { "home=Home @", "the home button=Home @", "explore=Explore", "notifications=Notifications", "message=Messages", "bookmarks=Bookmarks", "sign in=Sign in", "search=Search", "trending topics=Trending topics", "purple dinosaur=" })
+            { string[] p = s.Split((char)61); check("web ", w.Handle, p[0], false, p[1].Length == 0 ? null : p[1]); }
+            Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
+        }
+        Form f = new Quiet(); f.Text = "Dictate find test"; f.TopMost = true; f.StartPosition = FormStartPosition.Manual; f.Location = new Point(40, 40); f.ClientSize = new Size(520, 260); f.BackColor = Color.FromArgb(21, 32, 43);
+        Button a = new Button(); a.Text = "Start Game"; a.BackColor = Color.White; a.SetBounds(30, 200, 110, 32); Button b = new Button(); b.Text = "Options"; b.BackColor = Color.White; b.SetBounds(180, 200, 110, 32); f.Controls.Add(a); f.Controls.Add(b);
+        f.Paint += delegate(object o, PaintEventArgs e)
+        {
+            using (Font big = new Font("Segoe UI", 14f, FontStyle.Bold)) using (Font small = new Font("Segoe UI", 9f))
+            { e.Graphics.DrawString("Home", big, Brushes.White, 30, 20); e.Graphics.DrawString("Explore", big, Brushes.White, 30, 60); e.Graphics.DrawString("Load saved world", small, Brushes.Gainsboro, 300, 30); e.Graphics.DrawString("Inventory", small, Brushes.Gainsboro, 300, 90); }
+        };
+        f.Shown += delegate
+        {
+            IntPtr h = f.Handle; Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    Pointer.RealPixels(); Thread.Sleep(500);
+                    check("name", h, "start game", false, "Start Game"); check("name", h, "options", false, "Options"); check("name", h, "banana", false, null);
+                    check("read", h, "home", true, "Home"); check("read", h, "explore", true, "Explore"); check("read", h, "inventory", true, "Inventory"); check("read", h, "load saved world", true, "Load saved world"); check("read", h, "banana", true, null);
+                }
+                catch (Exception e) { ok = false; Say(e.ToString()); }
+                f.BeginInvoke((Action)f.Close);
+            }); t.IsBackground = true; t.Start();
+        };
+        Application.Run(f); Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
     }
 
     public static int Mic() // two seconds of levels; nothing is kept

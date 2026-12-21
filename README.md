@@ -29,11 +29,12 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 | "Siri, copy" | Selects everything and copies it |
 | "Siri, copy selection" | Copies only what's highlighted |
 | "Siri, paste" / "cut" / "undo" / "redo" / "save" / "find" | The usual shortcut |
-| "Siri, delete all" | Deletes everything in the text box |
+| "Siri, delete" / "delete all" | Deletes everything in the text box (it refuses in file and list views) |
 | "Siri, delete word" / "backspace" | Deletes text |
 | "Siri, new tab" / "close tab" / "next tab" / "go back" / "refresh" | Controls the browser |
 | "Siri, scroll down" / "go to top" / "switch window" / "screenshot" | Gets around Windows |
-| "Siri, play" / "next song" / "volume up" / "mute" | Controls music and sound |
+| "Siri, play" / "pause" | Plays or pauses the video in the window you're looking at |
+| "Siri, next song" / "volume up" / "mute" | Controls music and sound |
 | "Siri, help" | Shows every command |
 
 Ctrl+Alt+D also starts and stops dictation. Apart from the ones that start or stop dictation, commands work whether or not you're dictating.
@@ -48,10 +49,11 @@ If you type on the keyboard while dictating, it keeps listening but holds your w
 
 | Say | What it does |
 |---|---|
-| "Siri, open Claude" / "switch to Discord" | Switches to the program, or starts it if it isn't open |
+| "Siri, open Claude" / "switch to Discord" / "go to Discord" | Switches to the program, or starts it if it isn't open |
 | "Siri, open browser" | The same, for your default browser |
 | "Siri, minimize" / "maximize" / "restore" / "close window" | Changes the window you're using |
 | "Siri, minimize Claude" / "maximize Brave" / "close Notepad" | Changes a program by name |
+| "Siri, full screen" / "exit full screen" | Presses F11 |
 | "Siri, split left" / "split right" | Puts this window on one half of the screen |
 | "Siri, split screen" | This window and the last one, side by side |
 | "Siri, split Claude and Brave" | Those two side by side, opening them if needed |
@@ -60,6 +62,8 @@ If you type on the keyboard while dictating, it keeps listening but holds your w
 | "Siri, list programs" | Shows every program it can open |
 
 Program names come from your Start menu, so new ones work without any setup.
+
+Once a name has worked, it's learned: after "Siri, go to Brave browser", just "Siri, Brave browser" is enough, or only "Brave browser" in mouse mode. "Siri, forget Brave browser" undoes that. Learned names are kept in `learned-programs.txt` next to `Dictate.exe`, which you can edit.
 
 ### Move the mouse
 
@@ -81,6 +85,12 @@ Say "Siri, mouse". Until you say "stop", you don't need "Siri" at all: the words
 
 Anything you say in mouse mode that isn't a command is added to `missed-mouse-commands.txt` next to `Dictate.exe`, so you can see what to add. It holds words only, never audio, stays on your PC, and is ignored by git. Right-click the microphone dot and choose "Missed mouse commands" to open it.
 
+### Go to something by name
+
+Say "Siri, go to home" and the cursor moves to the Home button. If a program has that name, it switches to the program instead. "Siri, click home" clicks it too. In mouse mode, leave out "Siri". Say it again to move on to the next match.
+
+It uses the button and link names programs share with Windows. Where there are none, it reads the words in the window with the text reader built into Windows. That happens on your PC, only when you ask, and the picture isn't saved. It can't find icons that have no name or text.
+
 "Siri, type" switches straight to typing. "Closer" relies on the accessibility information apps give Windows, so it can't find buttons in most games.
 
 A small pulsing badge shows in the top left while it's listening. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
@@ -93,4 +103,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, and browser tabs are in `Tabs.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, and learned program names are in `Learned.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
