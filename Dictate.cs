@@ -23,6 +23,8 @@ static class Program
         if (args.Length > 0 && args[0] == "--test") return Tests.Files(args);
         if (args.Length > 0 && args[0] == "--text") return Tests.Text(args[1]);
         if (args.Length > 0 && args[0] == "--mouse") return Tests.Pointing();
+        if (args.Length > 0 && args[0] == "--apps") return Tests.Programs(args);
+        if (args.Length > 0 && args[0] == "--windows") return Tests.Windowing(args.Length > 1);
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
         if (args.Length > 0 && args[0] == "--overlay") return Tests.ShowOverlay();
@@ -120,7 +122,7 @@ class Whisper : IDisposable
     }
 }
 
-interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); string Mouse(MouseOp op); void Missed(string s); }
+interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); string Mouse(MouseOp op); void Missed(string s); string App(string verb, string what); }
 
 // ---------------------------------------------------------------- the engine: audio in, typed text out
 class Engine
@@ -148,7 +150,9 @@ class Engine
     readonly Queue<short[]> preroll = new Queue<short[]>();
     Segment seg; volatile bool dropCurrent;
 
-    public event Action Changed, HelpWanted;
+    public event Action Changed, HelpWanted, AppsWanted;
+    public event Action<string> Notice;
+    public Action<string> Heard;                  // set only by the self tests
     public bool Called { get { return Interlocked.Read(ref calledUntil) >= 0; } }
     public Engine(Whisper w, IOutput o)
     {
@@ -253,6 +257,7 @@ class Engine
         if (j.Head && on) return;                 // the full segment will be typed when it ends
         string text = stt.Transcribe(j.Pcm, Mouse);
         lock (gate) if (muted || (on && !active && !mouse)) return;
+        if (Heard != null) Heard(text);
         if (text.Length == 0) return;
         long until = Interlocked.Read(ref calledUntil);
         if (until >= 0) { j.Seg.Called = j.Seg.Start <= until; Interlocked.Exchange(ref calledUntil, -1); }
@@ -287,7 +292,7 @@ class Engine
                 if (ops != null) foreach (MouseOp op in ops) if (!RunMouse(op)) return;
                 if (ops == null && (cmd == null || cmd.Before.Length > 0)) Missed(cmd == null ? text : cmd.Before);
                 if (cmd == null) return;
-                Run(cmd.Rule); text = cmd.Rest;
+                Run(cmd); text = cmd.Rest;
                 if (!Mouse && !Active) return;
                 if (Active) text = Capital(text);
                 continue;
@@ -295,7 +300,7 @@ class Engine
             Hit h = Commands.Find(text, !on, on);
             if (h == null) { if (on) TypeText(text); return; }
             if (on) TypeText(h.Before);
-            Run(h.Rule);
+            Run(h);
             if (on && !Active && !Mouse) return;  // stopped: drop anything said after it
             text = Capital(h.Rest);
         }
@@ -324,8 +329,9 @@ class Engine
         s += " "; output.Type(s); lastTyped = s.Length;
     }
 
-    void Run(Rule r)
+    void Run(Hit hit)
     {
+        Rule r = hit.Rule;
         switch (r.Action)
         {
             case Do.Start: SetActive(true, false); return;
@@ -334,6 +340,8 @@ class Engine
             case Do.Scratch: output.Backspace(lastTyped); break;
             case Do.Help: Action w = HelpWanted; if (w != null) w(); return;
             case Do.Keys: output.Keys(r.Keys); break;
+            case Do.App: string said = output.App(r.Keys, hit.Arg); if (said != null && Notice != null) Notice(said); break;
+            case Do.AppList: Action q = AppsWanted; if (q != null) q(); return;
             case Do.Mouse: StartMouse(); return;
             case Do.Point: output.Mouse(MouseWords.Parse(r.Keys)[0]); break;
         }
@@ -434,7 +442,7 @@ class Keyboard : IOutput
             case "enter": return 0x0D; case "tab": return 0x09; case "escape": return 0x1B; case "backspace": return 0x08; case "delete": return 0x2E;
             case "left": return 0x25; case "up": return 0x26; case "right": return 0x27; case "down": return 0x28;
             case "home": return 0x24; case "end": return 0x23; case "pageup": return 0x21; case "pagedown": return 0x22;
-            case "plus": return 0xBB; case "minus": return 0xBD; case "f5": return 0x74;
+            case "plus": return 0xBB; case "minus": return 0xBD; case "f5": return 0x74; case "f11": return 0x7A;
             case "mute": return 0xAD; case "volumedown": return 0xAE; case "volumeup": return 0xAF;
             case "nexttrack": return 0xB0; case "prevtrack": return 0xB1; case "playpause": return 0xB3;
         }
@@ -447,6 +455,7 @@ class Keyboard : IOutput
         return Key(vk, 0, (ext ? 1u : 0u) | (up ? 2u : 0u));
     }
     public string Mouse(MouseOp op) { return Pointer.Do(op); }
+    public string App(string verb, string what) { return Apps.Do(verb, what); }
     // Things said in mouse mode that are not commands yet. Words only, never audio, and only from mouse mode.
     public static readonly string MissedFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "missed-mouse-commands.txt");
     public void Missed(string s)
@@ -533,6 +542,8 @@ class TrayApp : ApplicationContext
     readonly HotkeyWindow hotkey; readonly Whisper stt; readonly Engine engine; readonly Mic mic;
     readonly MenuItem toggle, mute, startup;
 
+    readonly System.Windows.Forms.Timer noticeTimer = new System.Windows.Forms.Timer(); string notice;
+
     public TrayApp()
     {
         IntPtr force = overlay.Handle; // created on this thread so BeginInvoke works
@@ -541,10 +552,14 @@ class TrayApp : ApplicationContext
         toggle = new MenuItem("", delegate { engine.SetActive(!engine.Active, true); });
         mute = new MenuItem("Microphone off", delegate { engine.Muted = !engine.Muted; });
         startup = new MenuItem("Start with Windows", delegate { SetStartup(!startup.Checked); });
-        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("Missed mouse commands", delegate { ShowMissed(); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
+        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("Programs I can open", delegate { ShowApps(); }), new MenuItem("Missed mouse commands", delegate { ShowMissed(); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
         tray.ContextMenu.Popup += delegate { startup.Checked = GetStartup(); };
         tray.DoubleClick += delegate { engine.SetActive(!engine.Active, true); };
         engine.Changed += delegate { try { overlay.BeginInvoke((Action)Refresh); } catch (InvalidOperationException) { } };
+        Thread names = new Thread(Apps.Load); names.IsBackground = true; names.Start();
+        noticeTimer.Interval = 2500; noticeTimer.Tick += delegate { noticeTimer.Stop(); notice = null; Refresh(); };
+        engine.Notice += delegate(string s) { try { overlay.BeginInvoke((Action)delegate { notice = s; noticeTimer.Stop(); noticeTimer.Start(); Refresh(); }); } catch (InvalidOperationException) { } };
+        engine.AppsWanted += delegate { try { overlay.BeginInvoke((Action)ShowApps); } catch (InvalidOperationException) { } };
         engine.HelpWanted += delegate { try { overlay.BeginInvoke((Action)ShowHelp); } catch (InvalidOperationException) { } };
         hotkey = new HotkeyWindow(); hotkey.Pressed = delegate { engine.SetActive(!engine.Active, true); };
         mic = new Mic(engine.Feed);
@@ -559,7 +574,7 @@ class TrayApp : ApplicationContext
         tray.Text = off ? "Dictate: microphone off" : engine.Mouse ? "Dictate: moving the mouse" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, type\"";
         toggle.Text = (on ? "Stop dictating" : "Start dictating") + (hotkey != null && hotkey.Ok ? "\tCtrl+Alt+D" : "");
         mute.Checked = off;
-        if (engine.Called) overlay.Set("Yes?"); else if (engine.Mouse) overlay.Set(engine.Note ?? "Mouse"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
+        if (notice != null) overlay.Set(notice); else if (engine.Called) overlay.Set("Yes?"); else if (engine.Mouse) overlay.Set(engine.Note ?? "Mouse"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
     }
     static void ShowMissed()
     {
@@ -567,12 +582,19 @@ class TrayApp : ApplicationContext
         else MessageBox.Show("Nothing missed yet. Anything you say in mouse mode that is not a command will be listed here.", "Dictate");
     }
     Form help;
-    void ShowHelp()
+    void ShowApps()
     {
-        if (help != null && !help.IsDisposed) { help.Activate(); return; }
-        help = new Form(); help.Text = "Dictate commands"; help.Size = new Size(620, 640); help.StartPosition = FormStartPosition.CenterScreen; help.Icon = idleIcon;
+        StringBuilder b = new StringBuilder("Say \"Siri, open\" and any of these.\r\n\r\n");
+        foreach (Apps.App a in Apps.All()) b.Append(a.Name).Append("\r\n");
+        ShowText("Programs I can open", b.ToString());
+    }
+    void ShowHelp() { ShowText("Dictate commands", Commands.HelpText()); }
+    void ShowText(string title, string body)
+    {
+        if (help != null && !help.IsDisposed) help.Close();
+        help = new Form(); help.Text = title; help.Size = new Size(620, 640); help.StartPosition = FormStartPosition.CenterScreen; help.Icon = idleIcon;
         TextBox t = new TextBox(); t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Vertical; t.Dock = DockStyle.Fill; t.Font = new Font("Segoe UI", 10f);
-        t.BackColor = SystemColors.Window; t.Text = Commands.HelpText(); t.Select(0, 0); help.Controls.Add(t); help.Show();
+        t.BackColor = SystemColors.Window; t.Text = body; t.Select(0, 0); help.Controls.Add(t); help.Show();
     }
     static bool GetStartup() { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("Dictate") != null; }
     static void SetStartup(bool on)
@@ -599,6 +621,7 @@ class Recorder : IOutput
 {
     public StringBuilder Sb = new StringBuilder();
     public void Type(string s) { Sb.Append(s); }
+    public string App(string verb, string what) { Sb.Append("<" + verb + (what == null ? "" : ":" + what) + ">"); return null; }
     public void Missed(string s) { Sb.Append("{missed: " + s + "}"); }
     public string Mouse(MouseOp op) { if (op.Name != "warm" && op.Name != "drop") Sb.Append("<" + op + ">"); return null; }
     public void Keys(string k) { Keyboard.Check(k); Sb.Append("<" + k + ">"); }
@@ -623,7 +646,7 @@ static class Tests
                     byte[] d = File.ReadAllBytes(args[a]); int at = 12;
                     while (Encoding.ASCII.GetString(d, at, 4) != "data") at += 8 + BitConverter.ToInt32(d, at + 4);
                     int len = Math.Min(BitConverter.ToInt32(d, at + 4), d.Length - at - 8) / 2; at += 8;
-                    Recorder r = new Recorder(); Engine e = new Engine(w, r);
+                    Recorder r = new Recorder(); Engine e = new Engine(w, r); string heard = ""; e.Heard = delegate(string h) { heard += " / " + h; };
                     Random rnd = new Random(1); Stopwatch sw = new Stopwatch(); long worst = 0;
                     int total = len + 16000 * 2;
                     for (int i = 0; i + Engine.Frame <= total; i += Engine.Frame)
@@ -635,7 +658,7 @@ static class Tests
                     }
                     bool before = e.Active;
                     for (int i = 0; i < 16000 * 21; i += Engine.Frame) { short[] f = new short[Engine.Frame]; for (int k = 0; k < f.Length; k++) f[k] = (short)rnd.Next(-40, 41); e.Feed(f); }
-                    Say(Path.GetFileName(args[a]) + " | mouse=" + e.Mouse + " active=" + before + " | after 21s silence=" + e.Active + " | slowest=" + worst + "ms | typed: [" + r.Sb + "]");
+                    Say(Path.GetFileName(args[a]) + " | mouse=" + e.Mouse + " active=" + before + " | after 21s silence=" + e.Active + " | slowest=" + worst + "ms | typed: [" + r.Sb + "]\r\n      heard" + heard);
                 }
             }
             return Done(0);
@@ -647,6 +670,7 @@ static class Tests
     public static int Text(string file)
     {
         int bad = 0, n = 0;
+        Commands.AppExists = delegate(string s) { return Regex.IsMatch(s, @"^\|?(claude|brave|browser|discord)(\|(claude|brave))?$", RegexOptions.IgnoreCase); };
         foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
         {
             n++; if (r.Action == Do.Keys) Keyboard.Check(r.Keys);
@@ -657,8 +681,8 @@ static class Tests
         {
             string[] a = line.Split((char)124); if (a.Length < 3) continue; n++;
             Recorder o = new Recorder(); Engine e = new Engine(null, o); e.SetActive(a[0] == "on", false); if (a[0] == "mouse") e.StartMouse(); e.Process(a[1]);
-            string got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Mouse ? "{mouse}" : e.Active ? "{on}" : "{off}");
-            if (got != a[2]) { bad++; Say("FAIL [" + a[1] + "] expected " + a[2] + " got " + got); }
+            string want = string.Join("|", a, 2, a.Length - 2), got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Mouse ? "{mouse}" : e.Active ? "{on}" : "{off}");
+            if (got != want) { bad++; Say("FAIL [" + a[1] + "] expected " + want + " got " + got); }
         }
         Say((n - bad) + " of " + n + " passed"); return Done(bad == 0 ? 0 : 1);
     }
@@ -715,6 +739,63 @@ static class Tests
             Say("look " + (i + 1) + " at the front window: " + (ok ? count[i] + " buttons and links" : "gave up") + " in " + sw.ElapsedMilliseconds + "ms"); Thread.Sleep(700);
         }
         return Done(0);
+    }
+
+    public static int Programs(string[] args) // only looks; opens nothing
+    {
+        Stopwatch sw = Stopwatch.StartNew(); Apps.Load(); Say(Apps.All().Count + " programs in " + sw.ElapsedMilliseconds + "ms, " + Apps.Open().Count + " windows open");
+        for (int i = 1; i < args.Length; i++)
+        {
+            sw.Restart(); Apps.Found f = Apps.Find(args[i], false, 65);
+            Say(args[i] + " -> " + (f == null ? "nothing" : (f.Window != null ? "switch to " : "start ") + f.Name) + " (" + sw.ElapsedMilliseconds + "ms)");
+        }
+        return Done(0);
+    }
+
+    static string Where(IntPtr h) { Apps.RECT r; Apps.DwmGetWindowAttribute(h, 9, out r, 16); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+    // Moves, sizes and switches between two windows of its own. With launch, also opens and closes Calculator if it is not already open.
+    public static int Windowing(bool launch)
+    {
+        Pointer.RealPixels(); IntPtr front = Native.GetForegroundWindow(); Exception bad = null; bool ok = true;
+        Form a = new Form(), b = new Form(); a.Text = "Zebra Alpha"; b.Text = "Walrus Beta"; a.Size = b.Size = new Size(500, 300);
+        a.Shown += delegate
+        {
+            b.Show(); IntPtr ha = a.Handle, hb = b.Handle;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    Pointer.RealPixels(); Thread.Sleep(500);
+                    Action<string, bool> check = delegate(string n, bool v) { Say((v ? "ok   " : "FAIL ") + n); ok &= v; };
+                    Apps.Do("open", "zebra alpha"); Thread.Sleep(200); check("switch to a window", Native.GetForegroundWindow() == ha);
+                    Apps.Do("open", "walrus beta"); Thread.Sleep(200); check("switch to the other", Native.GetForegroundWindow() == hb);
+                    if (Native.GetForegroundWindow() == hb)
+                    {
+                        Apps.Do("maximize", null); Thread.Sleep(400); check("maximize", Apps.IsZoomed(hb));
+                        Apps.Do("restore", null); Thread.Sleep(400); check("restore", !Apps.IsZoomed(hb));
+                        Apps.Do("minimize", "walrus beta"); Thread.Sleep(400); check("minimize by name", Apps.IsIconic(hb));
+                        Apps.Do("open", "walrus beta"); Thread.Sleep(400); check("bring back a minimized window", !Apps.IsIconic(hb) && Native.GetForegroundWindow() == hb);
+                        Apps.Do("maximize", null); Thread.Sleep(400);
+                        Apps.Do("pair", "walrus beta|zebra alpha"); Thread.Sleep(400);
+                        string wa = Where(ha), wb = Where(hb); Say("     left " + wb + "  right " + wa);
+                        string[] l = wb.Split((char)44), r = wa.Split((char)44); check("split two programs, no gap", l[2] == r[0] && l[1] == r[1] && l[3] == r[3]);
+                        Apps.Do("right", "walrus beta"); Thread.Sleep(300); check("move to the right half", Where(hb) == wa);
+                        check("close needs a clear name", Apps.Do("close", "wolrus bita") != null && Apps.Find("walrus beta", true, 65) != null);
+                    }
+                    if (launch && Apps.Find("calculator", true, 80) == null)
+                    {
+                        Say("     " + Apps.Do("open", "calculator")); Apps.Found f = null;
+                        for (int i = 0; i < 40 && f == null; i++) { Thread.Sleep(250); f = Apps.Find("calculator", true, 80); }
+                        check("start a program", f != null);
+                        if (f != null) { Thread.Sleep(800); Apps.Do("close", "calculator"); Thread.Sleep(1200); check("close it by name", Apps.Find("calculator", true, 80) == null); }
+                    }
+                }
+                catch (Exception e) { bad = e; }
+                a.BeginInvoke((Action)a.Close);
+            }); t.IsBackground = true; t.Start();
+        };
+        Application.Run(a); Apps.Focus(front);
+        Say(ok && bad == null ? "PASS" : "FAIL " + bad); return Done(0);
     }
 
     public static int Mic() // two seconds of levels; nothing is kept

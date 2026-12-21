@@ -39,6 +39,21 @@ Ctrl+Alt+D also starts and stops dictation. Apart from the ones that start or st
 
 You can run things together: "Siri, type remind me to buy milk", or "see you soon, Siri, stop". You can also say "Siri", pause, then the command.
 
+### Open and arrange programs
+
+| Say | What it does |
+|---|---|
+| "Siri, open Claude" / "switch to Discord" | Switches to the program, or starts it if it isn't open |
+| "Siri, open browser" | The same, for your default browser |
+| "Siri, minimize" / "maximize" / "restore" / "close window" | Changes the window you're using |
+| "Siri, minimize Claude" / "maximize Brave" / "close Notepad" | Changes a program by name |
+| "Siri, split left" / "split right" | Puts this window on one half of the screen |
+| "Siri, split screen" | This window and the last one, side by side |
+| "Siri, split Claude and Brave" | Those two side by side, opening them if needed |
+| "Siri, list programs" | Shows every program it can open |
+
+Program names come from your Start menu, so new ones work without any setup.
+
 ### Move the mouse
 
 Say "Siri, mouse". Until you say "stop", you don't need "Siri" before these:
@@ -71,4 +86,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.

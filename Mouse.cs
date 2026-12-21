@@ -144,6 +144,7 @@ static class Pointer
         MOUSEINPUT i = new MOUSEINPUT(); i.mi.dwFlags = flags; i.mi.mouseData = data;
         if (SendInput(1, new MOUSEINPUT[] { i }, Marshal.SizeOf(typeof(MOUSEINPUT))) != 1) Log.Write("Windows blocked the mouse in this window (it may be running as administrator).");
     }
+    public static void Nudge() { SendInput(1, new MOUSEINPUT[] { new MOUSEINPUT() }, Marshal.SizeOf(typeof(MOUSEINPUT))); } // input that does nothing
     static void Glide(Point to) // a quick slide, so your eyes can follow it
     {
         int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);

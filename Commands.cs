@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-enum Do { Keys, Start, Stop, Enter, Scratch, Help, Mouse, Point }
+enum Do { Keys, Start, Stop, Enter, Scratch, Help, Mouse, Point, App, AppList }
 
 class Rule
 {
@@ -26,7 +26,18 @@ class Rule
     public int Match(string s) { Match m = match.Match(s); return m.Success ? m.Length : 0; }
 }
 
-class Hit { public Rule Rule; public string Before, Rest; }
+class Hit { public Rule Rule; public string Before, Rest, Arg; }
+
+// A command with a program name in it, such as "open Claude".
+class NamedRule
+{
+    public readonly Rule Rule; public readonly Regex Match;
+    public NamedRule(string help, string examples, string verb, string pattern)
+    {
+        Rule = new Rule(help, examples, Do.App, verb);
+        Match = new Regex("^(?:" + pattern + @")(?=\W*$|[,.;:!?])", RegexOptions.IgnoreCase);
+    }
+}
 
 static class Commands
 {
@@ -109,7 +120,19 @@ static class Commands
         new Rule("Zoom out", "zoom out", "ctrl+minus"),
 
         new Rule("Switch to the last window", "switch window|switch windows|switch app|switch apps|alt tab", "alt+tab"),
-        new Rule("Show the desktop", "show desktop|show the desktop", "win+d"),
+        new Rule("Show the desktop", "show desktop|show the desktop|minimize all|minimise all|minimize everything|minimise everything|hide everything", "win+d"),
+        new Rule("Minimize this window", "minimize|minimise|minimize this|minimise this|minimize it|minimise it|minimize window|minimise window|minimize this window|hide this|hide it|hide window", Do.App, "minimize"),
+        new Rule("Maximize this window", "maximize|maximise|maximize this|maximise this|maximize it|maximise it|maximize window|maximise window|maximize this window|make it bigger|full size|big screen", Do.App, "maximize"),
+        new Rule("Put a maximized window back to normal", "restore|restore window|restore it|unmaximize|normal size|make it smaller", Do.App, "restore"),
+        new Rule("Close this window", "close window|close this window|close the window|close this|close app|close this app|close program", Do.App, "close"),
+        new Rule("This window on the left half", "split left|split screen left|split to the left|snap left|left half|left side|put it on the left|put this on the left", Do.App, "left"),
+        new Rule("This window on the right half", "split right|split screen right|split to the right|snap right|right half|right side|put it on the right|put this on the right", Do.App, "right"),
+        new Rule("This window on the top half", "split top|split up|snap top|top half", Do.App, "tophalf"),
+        new Rule("This window on the bottom half", "split bottom|split down|snap bottom|bottom half", Do.App, "bottomhalf"),
+        new Rule("This window and the last one, side by side", "split screen|split|split screens|split the screen|split it|side by side", Do.App, "split"),
+        new Rule("Move this window to the next monitor", "next monitor|other monitor|move to other monitor|other screen|next screen", "win+shift+right"),
+        new Rule("Full screen on or off", "full screen|fullscreen|exit full screen", "f11"),
+        new Rule("List your programs", "list programs|list apps|list my programs|list my apps|show programs|show my programs|what programs do i have|what can you open", Do.AppList),
         new Rule("Take a screenshot", "screenshot|screen shot|take a screenshot|take screenshot", "win+shift+s"),
         new Rule("Play or pause music", "play|play music|pause music|pause the music|play pause", "playpause"),
         new Rule("Next song", "next song|next track|skip song|skip this song", "nexttrack"),
@@ -123,11 +146,21 @@ static class Commands
 
     const string Name = @"(?:siri|sirie|siree|sirri|syri|syrie|cyri|cyrie|seri|serie|ciri|sirry)";
     // Words Whisper sometimes writes instead of "Siri". Only trusted at the very start of what was said.
-    const string Loose = @"(?:" + Name + @"|series|serious|sirius|syria|sari|surrey|sery|siry|cirie|theory|cery)";
+    const string Loose = @"(?:" + Name + @"|series|serious|sirius|syria|sari|surrey|sery|siry|cirie|theory|cery|serial|cereal|cyril|syrup|seriously)";
     static readonly Regex Anywhere = new Regex(@"\b(?:(?:hey|ok|okay)\W+)?" + Name + @"\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex AtStart = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Loose + @"\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex OnlyName = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Name + @"\W*$", RegexOptions.IgnoreCase);
     static readonly Regex TypeThenText = new Regex(@"^(?:type|types|typed)\b", RegexOptions.IgnoreCase); // "Siri type buy milk"
+
+    const string A = @"(?<a>[^,.;:!?|]{2,40}?)", B = @"(?<b>[^,.;:!?|]{2,40}?)";
+    public static readonly NamedRule[] Named = {
+        new NamedRule("Two programs side by side", "split Claude and Brave|split screen with Claude", "pair", @"(?:split|side by side)\W+(?:the\W+)?(?:screens?\W+)?(?:(?:between\W+|with\W+)?" + A + @"\W+(?:and|with|next to|beside)\W+|with\W+)" + B),
+        new NamedRule("Switch to a program, or open it", "open Claude|open browser|switch to Discord", "open", @"(?:please\W+)?(?:open up|open|opened|opens|opening|pin|launch|switch over to|switched over to|switch to|switched to|switch|tab over to|tab to|go to|bring up|pull up|focus on|focus|run|start|show me|show)\W+" + A),
+        new NamedRule("Minimize a program", "minimize Claude", "minimize", @"(?:minimize|minimise|hide)\W+" + A),
+        new NamedRule("Maximize a program", "maximize Claude", "maximize", @"(?:maximize|maximise)\W+" + A),
+        new NamedRule("Close a program", "close Notepad", "close", @"close\W+" + A)
+    };
+    public static Func<string, bool> AppExists = Apps.Exists;
 
     static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"
 
@@ -156,6 +189,15 @@ static class Commands
     {
         string tail = s.Substring(to); Rule best = null; int len = 0;
         foreach (Rule r in All) { if (typing && r.Action == Do.Start) continue; int n = r.Match(tail); if (n > len) { len = n; best = r; } }
+        string arg = null;
+        if (best == null) foreach (NamedRule n in Named)
+        {
+            Match a = n.Match.Match(tail); if (!a.Success) continue;
+            string name = a.Groups["b"].Success ? a.Groups["a"].Value.Trim() + "|" + a.Groups["b"].Value.Trim() : a.Groups["a"].Value.Trim();
+            // While typing, "Siri, open the door" is only a command if there is such a program.
+            if (typing && !AppExists(name)) continue;
+            best = n.Rule; len = a.Length; arg = name; break;
+        }
         if (best == null)
         {
             Match d = typing ? Match.Empty : TypeThenText.Match(tail);
@@ -167,7 +209,7 @@ static class Commands
             }
             len = d.Length;
         }
-        Hit h = new Hit(); h.Rule = best;
+        Hit h = new Hit(); h.Rule = best; h.Arg = arg;
         h.Before = s.Substring(0, from).TrimEnd(' ', ',', ';', ':', '-');
         h.Rest = tail.Substring(len).TrimStart(' ', ',', '.', ';', ':', '!', '?', '-');
         return h;
@@ -181,6 +223,7 @@ static class Commands
             string[] show = new string[Math.Min(3, r.Phrases.Length)]; Array.Copy(r.Phrases, show, show.Length);
             b.Append(r.Help).Append(":  ").Append(string.Join(", ", show)).Append("\r\n");
         }
+        foreach (NamedRule n in Named) b.Append(n.Rule.Help).Append(":  ").Append(string.Join(", ", n.Rule.Phrases)).Append("\r\n");
         return b.ToString();
     }
 }
