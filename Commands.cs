@@ -1,0 +1,162 @@
+// Every spoken command. Each one only counts straight after "Siri"; anything else is typed as text.
+// To add one: new Rule("what it does", "phrase|another phrase", "ctrl+k"). Several key presses are separated by spaces.
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
+
+enum Do { Keys, Start, Stop, Enter, Scratch, Help }
+
+class Rule
+{
+    public readonly Do Action; public readonly string Help, Keys; public readonly string[] Phrases;
+    readonly Regex match;
+    public Rule(string help, string phrases, string keys) : this(help, phrases, Do.Keys, keys) { }
+    public Rule(string help, string phrases, Do action) : this(help, phrases, action, null) { }
+    Rule(string help, string phrases, Do action, string keys)
+    {
+        Help = help; Action = action; Keys = keys; Phrases = phrases.Split('|');
+        List<string> alts = new List<string>();
+        foreach (string p in Phrases) alts.Add(Regex.Escape(p).Replace("\\ ", @"\W+"));
+        string any = "(?:" + string.Join("|", alts.ToArray()) + ")";
+        // "Siri shut it shut up" is one command. The end, or punctuation, must follow, so "Siri stop signs are red" is text.
+        string repeat = action == Do.Stop ? @"(?:\W+" + any + ")*" : "";
+        match = new Regex("^" + any + repeat + @"(?:\W+please|\W+now)?(?=\W*$|[,.;:!?])", RegexOptions.IgnoreCase);
+    }
+    public int Match(string s) { Match m = match.Match(s); return m.Success ? m.Length : 0; }
+}
+
+class Hit { public Rule Rule; public string Before, Rest; }
+
+static class Commands
+{
+    static readonly Rule StartRule = new Rule("Start typing what you say", "dictate|start|start dictating|start dictation|start listening|start typing|begin|begin dictation|begin dictating|dictation|take dictation|listen|listen up|type this|write this|write this down|wake up", Do.Start);
+
+    public static readonly Rule[] All = {
+        StartRule,
+        new Rule("Stop dictating", "stop|stop dictating|stop dictation|stop dictate|stop listening|stop typing|stop writing|stop it|stop that|stop recording|stop talking|please stop|" +
+            "end|end dictation|end dictating|end dictate|end it|end listening|finish|finished|finish dictation|done|i'm done|im done|i am done|all done|we're done|we are done|" +
+            "that's all|thats all|that is all|that's it|thats it|that is it|that's enough|that is enough|enough|quit|quit it|quit dictation|quit dictating|quit listening|exit|exit dictation|" +
+            "cancel|cancel dictation|pause|pause dictation|close dictation|shut up|shut it|shut it up|shut the hell up|shut your mouth|shut down|shush|hush|quiet|be quiet|silence|zip it|" +
+            "knock it off|cut it out|give it a rest|go away|go to sleep|sleep|turn off|turn it off|off|never mind|nevermind|goodbye|good bye|bye|bye bye|thank you|thanks|" +
+            // How the speech engine tends to mishear "end dictation" and "shut it"
+            "and dictation|n dictation|en dictation|in dictation|an dictation|ending dictation|endictation|indictation|entictation|antictation|intictation|anti dictation|and dictating|shut in|shutup", Do.Stop),
+        new Rule("Press Enter, then stop dictating", "enter|press enter|hit enter|inter|send|send it|send that|send this|send message|send the message|submit", Do.Enter),
+        new Rule("New line (doesn't send in chat apps)", "new line|newline|next line|line break", "shift+enter"),
+        new Rule("New paragraph", "new paragraph|next paragraph|paragraph", "shift+enter shift+enter"),
+        new Rule("Delete the last thing it typed", "scratch that|scratch|delete that|erase that|remove that|undo that|oops", Do.Scratch),
+
+        new Rule("Select everything", "select all|select it all|select everything|highlight all|highlight everything", "ctrl+a"),
+        // The arrow key afterwards drops the selection, so carrying on talking doesn't replace all the text.
+        new Rule("Select everything and copy it", "copy|copy all|copy it all|copy everything|copy it|copy that|copy this", "ctrl+a ctrl+c right"),
+        new Rule("Copy only what's highlighted", "copy selection|copy the selection|copy selected|copy highlighted|just copy", "ctrl+c"),
+        new Rule("Paste", "paste|paste it|paste that|paste this|paste here", "ctrl+v"),
+        new Rule("Paste without formatting", "paste plain|paste plain text|paste as plain text|paste without formatting", "ctrl+shift+v"),
+        new Rule("Cut what's highlighted", "cut|cut it|cut that|cut this|cut selection", "ctrl+x"),
+        new Rule("Select everything and cut it", "cut all|cut everything", "ctrl+a ctrl+x"),
+        new Rule("Delete everything in the box", "clear|clear all|clear everything|delete all|delete everything|erase everything", "ctrl+a delete"),
+        new Rule("Undo", "undo|undo it|undo this", "ctrl+z"),
+        new Rule("Redo", "redo|redo it|redo that", "ctrl+y"),
+        new Rule("Delete the previous word", "delete word|delete the word|delete last word|delete the last word|erase word", "ctrl+backspace"),
+        new Rule("Backspace", "backspace|back space", "backspace"),
+        new Rule("Delete", "delete|press delete", "delete"),
+
+        new Rule("Bold", "bold|make it bold", "ctrl+b"),
+        new Rule("Italic", "italic|italics|make it italic", "ctrl+i"),
+        new Rule("Underline", "underline|underline it", "ctrl+u"),
+        new Rule("Save", "save|save it|save that|save this|save file", "ctrl+s"),
+        new Rule("Find", "find|search|find on page", "ctrl+f"),
+        new Rule("Print", "print|print it|print this", "ctrl+p"),
+
+        new Rule("Tab / next field", "tab|press tab|next field", "tab"),
+        new Rule("Previous field", "previous field|back tab|shift tab", "shift+tab"),
+        new Rule("Escape", "escape|press escape", "escape"),
+        new Rule("Up", "up|go up|arrow up|up arrow|move up", "up"),
+        new Rule("Down", "down|go down|arrow down|down arrow|move down", "down"),
+        new Rule("Left", "left|go left|arrow left|left arrow|move left", "left"),
+        new Rule("Right", "right|go right|arrow right|right arrow|move right", "right"),
+        new Rule("Start of the line", "start of line|start of the line|beginning of line|beginning of the line|go home", "home"),
+        new Rule("End of the line", "end of line|end of the line|go to end", "end"),
+        new Rule("Top of the page", "top|go to top|go to the top|top of page|scroll to top", "ctrl+home"),
+        new Rule("Bottom of the page", "bottom|go to bottom|go to the bottom|bottom of page|scroll to bottom", "ctrl+end"),
+        new Rule("Page up", "page up|scroll up", "pageup"),
+        new Rule("Page down", "page down|scroll down", "pagedown"),
+
+        new Rule("New tab", "new tab|open tab|open new tab|open a new tab", "ctrl+t"),
+        new Rule("Close tab", "close tab|close this tab|close the tab", "ctrl+w"),
+        new Rule("Reopen closed tab", "reopen tab|reopen closed tab|restore tab", "ctrl+shift+t"),
+        new Rule("Next tab", "next tab", "ctrl+tab"),
+        new Rule("Previous tab", "previous tab|last tab", "ctrl+shift+tab"),
+        new Rule("Refresh", "refresh|reload|refresh page|reload page", "f5"),
+        new Rule("Go back", "back|go back", "alt+left"),
+        new Rule("Go forward", "forward|go forward", "alt+right"),
+        new Rule("Zoom in", "zoom in", "ctrl+plus"),
+        new Rule("Zoom out", "zoom out", "ctrl+minus"),
+
+        new Rule("Switch to the last window", "switch window|switch windows|switch app|switch apps|alt tab", "alt+tab"),
+        new Rule("Show the desktop", "show desktop|show the desktop", "win+d"),
+        new Rule("Take a screenshot", "screenshot|screen shot|take a screenshot|take screenshot", "win+shift+s"),
+        new Rule("Play or pause music", "play|play music|pause music|pause the music|play pause", "playpause"),
+        new Rule("Next song", "next song|next track|skip song|skip this song", "nexttrack"),
+        new Rule("Previous song", "previous song|previous track|last song", "prevtrack"),
+        new Rule("Volume up", "volume up|turn it up|louder", "volumeup volumeup volumeup"),
+        new Rule("Volume down", "volume down|turn it down|quieter", "volumedown volumedown volumedown"),
+        new Rule("Mute or unmute sound", "mute|unmute|mute sound", "mute"),
+
+        new Rule("Show this list", "help|what can i say|show commands|list commands|commands", Do.Help)
+    };
+
+    const string Name = @"(?:siri|sirie|siree|sirri|syri|syrie|cyri|cyrie|seri|serie|ciri|sirry)";
+    // Words Whisper sometimes writes instead of "Siri". Only trusted at the very start of what was said.
+    const string Loose = @"(?:" + Name + @"|series|serious|sirius|syria|sari|surrey|sery|siry|cirie|theory|cery)";
+    static readonly Regex Anywhere = new Regex(@"\b(?:(?:hey|ok|okay)\W+)?" + Name + @"\b\W*", RegexOptions.IgnoreCase);
+    static readonly Regex AtStart = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Loose + @"\b\W*", RegexOptions.IgnoreCase);
+    static readonly Regex OnlyName = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Name + @"\W*$", RegexOptions.IgnoreCase);
+    static readonly Regex DictateThenText = new Regex(@"^(?:dictate|dictates|dictated)\b", RegexOptions.IgnoreCase); // "Siri dictate buy milk"
+
+    public static string Clean(string s)
+    {
+        s = Regex.Replace(s, @"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪", " "); // [BLANK_AUDIO], (music) and similar
+        s = Regex.Replace(s, @"\s+", " ").Trim();
+        return Regex.IsMatch(s, @"\w") ? s : "";
+    }
+    public static bool StartsWithName(string s) { return AtStart.IsMatch(s); }
+    public static bool IsOnlyName(string s) { return OnlyName.IsMatch(s); }
+
+    // The first command in the text, with whatever came before and after it. Null if there is none.
+    public static Hit Find(string s, bool startOnly)
+    {
+        Match m = AtStart.Match(s);
+        Hit h = m.Success ? At(s, 0, m.Length) : null;
+        if (h != null || startOnly) return h;
+        for (m = Anywhere.Match(s); m.Success; m = m.NextMatch())
+            if ((h = At(s, m.Index, m.Index + m.Length)) != null) return h;
+        return null;
+    }
+    static Hit At(string s, int from, int to)
+    {
+        string tail = s.Substring(to); Rule best = null; int len = 0;
+        foreach (Rule r in All) { int n = r.Match(tail); if (n > len) { len = n; best = r; } }
+        if (best == null)
+        {
+            Match d = DictateThenText.Match(tail);
+            if (!d.Success) return null;
+            best = StartRule; len = d.Length;
+        }
+        Hit h = new Hit(); h.Rule = best;
+        h.Before = s.Substring(0, from).TrimEnd(' ', ',', ';', ':', '-');
+        h.Rest = tail.Substring(len).TrimStart(' ', ',', '.', ';', ':', '!', '?', '-');
+        return h;
+    }
+
+    public static string HelpText()
+    {
+        StringBuilder b = new StringBuilder("Say \"Siri\" first, then any of these.\r\n\r\n");
+        foreach (Rule r in All)
+        {
+            string[] show = new string[Math.Min(3, r.Phrases.Length)]; Array.Copy(r.Phrases, show, show.Length);
+            b.Append(r.Help).Append(":  ").Append(string.Join(", ", show)).Append("\r\n");
+        }
+        return b.ToString();
+    }
+}

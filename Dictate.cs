@@ -1,4 +1,4 @@
-// Dictate: say "dictate" and talk; the words are typed into whatever window has focus.
+// Dictate: say "Siri, dictate" and talk; the words are typed into whatever window has focus.
 // Everything runs locally through whisper.cpp. Audio is held in memory only and never saved.
 // Build with build.ps1 (uses the C# 5 compiler that ships with Windows).
 using System;
@@ -21,6 +21,7 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--test") return Tests.Files(args);
+        if (args.Length > 0 && args[0] == "--text") return Tests.Text(args[1]);
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
         if (args.Length > 0 && args[0] == "--overlay") return Tests.ShowOverlay();
@@ -104,7 +105,7 @@ class Whisper : IDisposable
         using (Stream s = r.GetRequestStream()) ms.WriteTo(s);
         using (WebResponse resp = r.GetResponse())
         using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-            return TextRules.Clean(sr.ReadToEnd());
+            return Commands.Clean(sr.ReadToEnd());
     }
 
     public void Dispose()
@@ -114,48 +115,12 @@ class Whisper : IDisposable
     }
 }
 
-// ---------------------------------------------------------------- wake word and spoken commands
-static class TextRules
-{
-    static readonly Regex Wake = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?(?:dictate|dictates|dictated|dictation)\b[\s,.:;!?\-]*", RegexOptions.IgnoreCase);
-    static readonly Regex Stop = new Regex(@"[\s,.;!?\-]*\b(?:stop|end)\W+(?:dictation|dictating|dictate|listening)\W*$", RegexOptions.IgnoreCase);
-
-    public static string Clean(string s)
-    {
-        s = Regex.Replace(s, @"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪", " "); // [BLANK_AUDIO], (music) and similar
-        s = Regex.Replace(s, @"\s+", " ").Trim();
-        return Regex.IsMatch(s, @"\w") ? s : "";
-    }
-    public static bool IsWake(string s) { return Wake.IsMatch(s); }
-    public static string StripWake(string s)
-    {
-        s = Wake.Replace(s, "", 1);
-        return s.Length > 0 ? char.ToUpper(s[0]) + s.Substring(1) : s;
-    }
-    public static bool TakeStop(ref string s)
-    {
-        Match m = Stop.Match(s);
-        if (!m.Success) return false;
-        s = s.Substring(0, m.Index).Trim();
-        return true;
-    }
-    public static string Command(string s)
-    {
-        string k = Regex.Replace(s.ToLowerInvariant(), @"[^a-z ]", "").Trim();
-        if (k == "new line" || k == "newline") return "line";
-        if (k == "new paragraph") return "paragraph";
-        if (k == "press enter" || k == "hit enter") return "enter";
-        if (k == "scratch that" || k == "undo that") return "scratch";
-        return null;
-    }
-}
-
-interface IOutput { void Type(string s); void Line(int n); void Enter(); void Backspace(int n); }
+interface IOutput { void Type(string s); void Keys(string chords); void Backspace(int n); }
 
 // ---------------------------------------------------------------- the engine: audio in, typed text out
 class Engine
 {
-    class Segment { public List<short> Pcm = new List<short>(); public bool HeadSent, Rejected, HasWake; }
+    class Segment { public List<short> Pcm = new List<short>(); public bool HeadSent, Rejected, Called; public long Start; }
     class Job { public Segment Seg; public short[] Pcm; public bool Head; }
 
     public const int Frame = 480;                 // 30 ms at 16 kHz
@@ -168,13 +133,16 @@ class Engine
     readonly Queue<Job> jobs = new Queue<Job>();
     bool busy, active, muted;
     int lastTyped;
+    const int CallWindow = 16000 * 6;             // after "Siri" on its own, wait 6 s for the command
+    long clock, calledUntil = -1;                 // counted in samples; -1 means not waiting
 
     // Voice detection state, used only by the thread that calls Feed.
     double noise = 60; int loud, quiet; long quietTotal;
     readonly Queue<short[]> preroll = new Queue<short[]>();
     Segment seg; volatile bool dropCurrent;
 
-    public event Action Changed;
+    public event Action Changed, HelpWanted;
+    public bool Called { get { return Interlocked.Read(ref calledUntil) >= 0; } }
     public Engine(Whisper w, IOutput o)
     {
         stt = w; output = o;
@@ -199,6 +167,8 @@ class Engine
     {
         if (dropCurrent) { seg = null; loud = 0; preroll.Clear(); dropCurrent = false; }
         bool isActive; lock (gate) { if (muted) return; isActive = active; }
+        long now = Interlocked.Add(ref clock, f.Length), until = Interlocked.Read(ref calledUntil);
+        if (until >= 0 && now > until && seg == null && !Busy) { Interlocked.Exchange(ref calledUntil, -1); Raise(); }
         double sum = 0; for (int i = 0; i < f.Length; i++) sum += (double)f[i] * f[i];
         double rms = Math.Sqrt(sum / f.Length);
         // The noise floor drops quickly in quiet and creeps up slowly, so speech does not raise it much.
@@ -212,7 +182,7 @@ class Engine
             loud = voice ? loud + 1 : 0;
             if (loud >= 4)
             {
-                seg = new Segment(); foreach (short[] p in preroll) seg.Pcm.AddRange(p);
+                seg = new Segment(); seg.Start = now; foreach (short[] p in preroll) seg.Pcm.AddRange(p);
                 preroll.Clear(); loud = 0; quiet = 0; Interlocked.Exchange(ref quietTotal, 0);
             }
             else if (isActive && !Busy && Interlocked.Add(ref quietTotal, f.Length) > IdleTimeout) SetActive(false, false);
@@ -224,11 +194,11 @@ class Engine
         if (rejected) { if (seg.Pcm.Count > 0) seg.Pcm = new List<short>(); }
         else seg.Pcm.AddRange(f);
 
-        bool ended = quiet * 30 >= (isActive || seg.HasWake ? 800 : 550);
+        bool ended = quiet * 30 >= (isActive ? 800 : 550);
         if (ended || seg.Pcm.Count >= MaxSegment)
         {
             if (!rejected) Push(new Job { Seg = seg, Pcm = seg.Pcm.ToArray() });
-            seg = ended ? null : new Segment();
+            seg = ended ? null : new Segment { Start = now };
         }
         else if (!isActive && !seg.HeadSent && seg.Pcm.Count >= WakeHead)
         {
@@ -264,30 +234,52 @@ class Engine
         if (j.Head && on) return;                 // the full segment will be typed when it ends
         string text = stt.Transcribe(j.Pcm);
         lock (gate) if (muted || (on && !active)) return;
-        if (!on)
-        {
-            if (!TextRules.IsWake(text)) { if (j.Head) lock (gate) j.Seg.Rejected = true; return; }
-            j.Seg.HasWake = true;
-            SetActive(true, false);
-            if (j.Head) return;
-        }
-        if (j.Seg.HasWake) text = TextRules.StripWake(text);
-        bool stop = TextRules.TakeStop(ref text);
-        if (text.Length > 0) Emit(text);
-        if (stop) SetActive(false, false);
+        if (text.Length == 0) return;
+        long until = Interlocked.Read(ref calledUntil);
+        if (until >= 0) { j.Seg.Called = j.Seg.Start <= until; Interlocked.Exchange(ref calledUntil, -1); }
+        if (j.Seg.Called && !Commands.StartsWithName(text)) text = "Siri, " + text;
+        if (!j.Head) { Process(text); return; }
+        // Early look at a long utterance: ignore it, start now, or wait for the rest.
+        if (!Commands.StartsWithName(text)) { lock (gate) j.Seg.Rejected = true; return; }
+        Hit h = Commands.Find(text, true);
+        if (h != null && h.Rule.Action == Do.Start) SetActive(true, false);
     }
 
-    void Emit(string text)
+    // Types the text and carries out any "Siri ..." commands in it, in order.
+    public void Process(string text)
     {
-        switch (TextRules.Command(text))
+        while (text.Length > 0)
         {
-            case "line": output.Line(1); lastTyped = 0; return;
-            case "paragraph": output.Line(2); lastTyped = 0; return;
-            case "enter": output.Enter(); lastTyped = 0; return;
-            case "scratch": output.Backspace(lastTyped); lastTyped = 0; return;
+            bool on = Active;
+            if (Commands.IsOnlyName(text)) { Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
+            Hit h = Commands.Find(text, !on);
+            if (h == null) { if (on) TypeText(text); return; }
+            if (on) TypeText(h.Before);
+            Run(h.Rule);
+            if (on && !Active) return;            // stopped: drop anything said after it
+            text = h.Rest;
+            if (text.Length > 0) text = char.ToUpper(text[0]) + text.Substring(1);
         }
-        text += " ";
-        output.Type(text); lastTyped = text.Length;
+    }
+
+    void TypeText(string s)
+    {
+        if (!Regex.IsMatch(s, @"\w")) return;
+        s += " "; output.Type(s); lastTyped = s.Length;
+    }
+
+    void Run(Rule r)
+    {
+        switch (r.Action)
+        {
+            case Do.Start: SetActive(true, false); return;
+            case Do.Stop: SetActive(false, false); return;
+            case Do.Enter: output.Keys("enter"); SetActive(false, false); break;
+            case Do.Scratch: output.Backspace(lastTyped); break;
+            case Do.Help: Action w = HelpWanted; if (w != null) w(); return;
+            case Do.Keys: output.Keys(r.Keys); break;
+        }
+        lastTyped = 0;
     }
 }
 
@@ -376,10 +368,42 @@ class Keyboard : IOutput
         uint n = Native.SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(Native.INPUT)));
         if (n != l.Count) Log.Write("Windows blocked typing into this window (it may be running as administrator).");
     }
-    static void Tap(ushort vk, int times)
+    static ushort Code(string k)
+    {
+        switch (k)
+        {
+            case "ctrl": return 0x11; case "shift": return 0x10; case "alt": return 0x12; case "win": return 0x5B;
+            case "enter": return 0x0D; case "tab": return 0x09; case "escape": return 0x1B; case "backspace": return 0x08; case "delete": return 0x2E;
+            case "left": return 0x25; case "up": return 0x26; case "right": return 0x27; case "down": return 0x28;
+            case "home": return 0x24; case "end": return 0x23; case "pageup": return 0x21; case "pagedown": return 0x22;
+            case "plus": return 0xBB; case "minus": return 0xBD; case "f5": return 0x74;
+            case "mute": return 0xAD; case "volumedown": return 0xAE; case "volumeup": return 0xAF;
+            case "nexttrack": return 0xB0; case "prevtrack": return 0xB1; case "playpause": return 0xB3;
+        }
+        if (k.Length == 1 && k[0] >= (char)97 && k[0] <= (char)122) return (ushort)char.ToUpperInvariant(k[0]);
+        throw new ArgumentException("Unknown key: " + k);
+    }
+    static Native.INPUT Press(ushort vk, bool up)
+    {   // arrows, Home, Delete, Windows and media keys need the "extended" flag
+        bool ext = (vk >= 0x21 && vk <= 0x28) || vk == 0x2E || vk == 0x5B || vk >= 0xAD && vk <= 0xB3;
+        return Key(vk, 0, (ext ? 1u : 0u) | (up ? 2u : 0u));
+    }
+    public static void Check(string chords) { foreach (string k in chords.Split((char)32, (char)43)) Code(k); }
+    public void Keys(string chords) // "ctrl+a ctrl+c": hold, press, release, then the next one
     {
         List<Native.INPUT> l = new List<Native.INPUT>();
-        for (int i = 0; i < times; i++) { l.Add(Key(vk, 0, 0)); l.Add(Key(vk, 0, 2)); }
+        foreach (string chord in chords.Split((char)32))
+        {
+            string[] k = chord.Split((char)43);
+            for (int i = 0; i < k.Length; i++) l.Add(Press(Code(k[i]), false));
+            for (int i = k.Length - 1; i >= 0; i--) l.Add(Press(Code(k[i]), true));
+        }
+        Send(l);
+    }
+    public void Backspace(int n)
+    {
+        List<Native.INPUT> l = new List<Native.INPUT>();
+        for (int i = 0; i < n; i++) { l.Add(Press(8, false)); l.Add(Press(8, true)); }
         Send(l);
     }
     public void Type(string s)
@@ -388,15 +412,6 @@ class Keyboard : IOutput
         foreach (char c in s) { l.Add(Key(0, c, 4)); l.Add(Key(0, c, 6)); }
         Send(l);
     }
-    public void Line(int n) // Shift+Enter, so chat boxes get a new line instead of sending
-    {
-        List<Native.INPUT> l = new List<Native.INPUT>();
-        l.Add(Key(0x10, 0, 0));
-        for (int i = 0; i < n; i++) { l.Add(Key(0x0D, 0, 0)); l.Add(Key(0x0D, 0, 2)); }
-        l.Add(Key(0x10, 0, 2)); Send(l);
-    }
-    public void Enter() { Tap(0x0D, 1); }
-    public void Backspace(int n) { Tap(0x08, n); }
 }
 
 // ---------------------------------------------------------------- tray icon, hotkey, on-screen indicator
@@ -458,24 +473,33 @@ class TrayApp : ApplicationContext
         toggle = new MenuItem("", delegate { engine.SetActive(!engine.Active, true); });
         mute = new MenuItem("Microphone off", delegate { engine.Muted = !engine.Muted; });
         startup = new MenuItem("Start with Windows", delegate { SetStartup(!startup.Checked); });
-        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
+        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
         tray.ContextMenu.Popup += delegate { startup.Checked = GetStartup(); };
         tray.DoubleClick += delegate { engine.SetActive(!engine.Active, true); };
         engine.Changed += delegate { try { overlay.BeginInvoke((Action)Refresh); } catch (InvalidOperationException) { } };
+        engine.HelpWanted += delegate { try { overlay.BeginInvoke((Action)ShowHelp); } catch (InvalidOperationException) { } };
         hotkey = new HotkeyWindow(); hotkey.Pressed = delegate { engine.SetActive(!engine.Active, true); };
         mic = new Mic(engine.Feed);
         Refresh(); tray.Visible = true;
-        tray.ShowBalloonTip(5000, "Dictate is ready", mic.Error ?? "Click where you want text, say \"dictate\", then talk. Say \"stop dictating\" to finish.", mic.Error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        tray.ShowBalloonTip(5000, "Dictate is ready", mic.Error ?? "Click where you want text, say \"Siri, dictate\", then talk. Say \"Siri, stop\" to finish, or \"Siri, help\" for every command.", mic.Error == null ? ToolTipIcon.Info : ToolTipIcon.Warning);
     }
 
     void Refresh()
     {
         bool on = engine.Active, off = engine.Muted;
         tray.Icon = off ? offIcon : on ? liveIcon : idleIcon;
-        tray.Text = off ? "Dictate: microphone off" : on ? "Dictate: typing what you say" : "Dictate: say \"dictate\"";
+        tray.Text = off ? "Dictate: microphone off" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, dictate\"";
         toggle.Text = (on ? "Stop dictating" : "Start dictating") + (hotkey != null && hotkey.Ok ? "\tCtrl+Alt+D" : "");
         mute.Checked = off;
-        if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
+        if (engine.Called) overlay.Set("Yes?"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
+    }
+    Form help;
+    void ShowHelp()
+    {
+        if (help != null && !help.IsDisposed) { help.Activate(); return; }
+        help = new Form(); help.Text = "Dictate commands"; help.Size = new Size(620, 640); help.StartPosition = FormStartPosition.CenterScreen; help.Icon = idleIcon;
+        TextBox t = new TextBox(); t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Vertical; t.Dock = DockStyle.Fill; t.Font = new Font("Segoe UI", 10f);
+        t.BackColor = SystemColors.Window; t.Text = Commands.HelpText(); t.Select(0, 0); help.Controls.Add(t); help.Show();
     }
     static bool GetStartup() { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("Dictate") != null; }
     static void SetStartup(bool on)
@@ -502,8 +526,7 @@ class Recorder : IOutput
 {
     public StringBuilder Sb = new StringBuilder();
     public void Type(string s) { Sb.Append(s); }
-    public void Line(int n) { Sb.Append(n == 1 ? "<LINE>" : "<PARA>"); }
-    public void Enter() { Sb.Append("<ENTER>"); }
+    public void Keys(string k) { Keyboard.Check(k); Sb.Append("<" + k + ">"); }
     public void Backspace(int n) { Sb.Length = Math.Max(0, Sb.Length - n); }
 }
 
@@ -545,6 +568,26 @@ static class Tests
         catch (Exception e) { Say(e.ToString()); return Done(1); }
     }
 
+    // Checks every phrase in the command table, then each line of a file: "on|text|expected result".
+    public static int Text(string file)
+    {
+        int bad = 0, n = 0;
+        foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
+        {
+            n++; if (r.Keys != null) Keyboard.Check(r.Keys);
+            Hit h = Commands.Find("Siri, " + p + ".", true);
+            if (h == null || h.Rule != r) { bad++; Say("WRONG RULE: " + p + " -> " + (h == null ? "none" : h.Rule.Help)); }
+        }
+        foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+        {
+            string[] a = line.Split((char)124); if (a.Length < 3) continue; n++;
+            Recorder o = new Recorder(); Engine e = new Engine(null, o); e.SetActive(a[0] == "on", false); e.Process(a[1]);
+            string got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Active ? "{on}" : "{off}");
+            if (got != a[2]) { bad++; Say("FAIL [" + a[1] + "] expected " + a[2] + " got " + got); }
+        }
+        Say((n - bad) + " of " + n + " passed"); return Done(bad == 0 ? 0 : 1);
+    }
+
     public static int Mic() // two seconds of levels; nothing is kept
     {
         int n = 0; double peak = 0, sum = 0;
@@ -569,11 +612,11 @@ static class Tests
         {
             f.Activate(); t.Focus(); Application.DoEvents();
             if (Native.GetForegroundWindow() != f.Handle) { got = null; f.Close(); return; }
-            Keyboard k = new Keyboard(); k.Type("Hello, it's a caf\u00e9. "); k.Line(1); k.Type("wrong "); k.Backspace(6); k.Type("Second line.");
+            Keyboard k = new Keyboard(); k.Type("Hello, it's a caf\u00e9. "); k.Keys("shift+enter"); k.Type("wrong "); k.Backspace(6); k.Type("Second line."); k.Keys("ctrl+home"); k.Type("Top. "); k.Keys("ctrl+end shift+home delete"); k.Type("End.");
             System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer(); tm.Interval = 400; tm.Tick += delegate { tm.Stop(); got = t.Text; f.Close(); }; tm.Start();
         };
         Application.Run(f);
-        bool ok = got == "Hello, it's a caf\u00e9. \r\nSecond line.";
+        bool ok = got == "Top. Hello, it's a caf\u00e9. \r\nEnd.";
         Say(got == null ? "SKIPPED: test window could not get focus" : (ok ? "PASS" : "FAIL") + " [" + got.Replace("\r\n", "<LINE>") + "]");
         return Done(ok ? 0 : 1);
     }

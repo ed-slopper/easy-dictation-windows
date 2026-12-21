@@ -1,6 +1,6 @@
 # Easy Dictation Windows
 
-Say "dictate" and talk. Your words are typed into whatever window you're using.
+Say "Siri, dictate" and talk. Your words are typed into whatever window you're using.
 
 Speech recognition runs on your own PC with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Audio is kept in memory only and never saved or uploaded.
 
@@ -16,24 +16,37 @@ It downloads the speech engine and English model (about 157 MB) and builds `Dict
 
 ## Use
 
-| Say or press | What it does |
+Say "Siri" before every command. Without it, words like "stop" or "enter" are typed as text.
+
+| Say | What it does |
 |---|---|
-| "dictate" or Ctrl+Alt+D | Starts typing what you say |
-| "stop dictating" or Ctrl+Alt+D | Stops (it also stops after 20 seconds of silence) |
-| "new line" / "new paragraph" | Moves down, using Shift+Enter so chat apps don't send |
-| "press enter" | Presses Enter |
-| "scratch that" | Deletes the last thing it typed |
+| "Siri, dictate" | Starts typing what you say |
+| "Siri, stop" / "end dictation" / "shut up" / "that's all" | Stops (it also stops after 20 seconds of silence) |
+| "Siri, enter" / "send" | Presses Enter and stops dictating |
+| "Siri, new line" / "new paragraph" | Moves down, using Shift+Enter so chat apps don't send |
+| "Siri, scratch that" | Deletes the last thing it typed |
+| "Siri, select all" | Ctrl+A |
+| "Siri, copy" | Selects everything and copies it |
+| "Siri, copy selection" | Copies only what's highlighted |
+| "Siri, paste" / "cut" / "undo" / "redo" / "save" / "find" | The usual shortcut |
+| "Siri, clear all" / "delete word" / "backspace" | Deletes text |
+| "Siri, new tab" / "close tab" / "next tab" / "go back" / "refresh" | Controls the browser |
+| "Siri, scroll down" / "go to top" / "switch window" / "screenshot" | Gets around Windows |
+| "Siri, play" / "next song" / "volume up" / "mute" | Controls music and sound |
+| "Siri, help" | Shows every command |
 
-Pause briefly before and after the last three rows. You can also say it in one breath: "dictate remind me to buy milk".
+Ctrl+Alt+D also starts and stops dictation. Apart from the ones that start or stop dictation, commands work whether or not you're dictating.
 
-A small pulsing badge shows in the top left while it's typing. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
+You can run things together: "Siri, dictate remind me to buy milk", or "see you soon, Siri, stop". You can also say "Siri", pause, then the command.
+
+A small pulsing badge shows in the top left while it's listening. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
 
 ## Limits
 
 - English only.
-- The microphone stays on to hear "dictate". Other voices near it can trigger it, and while it's on it types any speech it hears.
+- The microphone stays on to hear "Siri". An iPhone or other Apple device nearby may answer too. Other voices near it can trigger it, and while it's on it types any speech it hears.
 - It can't type into programs running as administrator.
 
 ## Change it
 
-Everything is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
