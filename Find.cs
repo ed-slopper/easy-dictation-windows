@@ -24,12 +24,21 @@ static class OnScreen
 
         // "Go to Discord": programs come first, then whatever is on screen.
         if (!click && Apps.IsProgram(what)) { tried.Clear(); return Apps.Do("open", what); }
-        Pointer.Target t = Named(w, what, 70) ?? Read(w, what);
+        Pointer.Target t = null; List<IntPtr> places = Places(Native.GetForegroundWindow());
+        foreach (IntPtr p in places) if (t == null) t = Named(p, what, 70);
+        foreach (IntPtr p in places) if (t == null) t = Read(p, what);
         if (t == null && !click && !again && Apps.Exists(what)) return Apps.Do("open", what); // perhaps a misheard program name
         if (t == null) { tried.Clear(); return "Can't find " + what; }
         tried.Add(t.Center); Pointer.To(t.Center);
         if (click) { Thread.Sleep(60); Pointer.Do(new MouseOp("click", 0, 0)); }
         return t.Name;
+    }
+    // Where to look: a pop-up such as "Save changes?" first, then the window it belongs to.
+    public static List<IntPtr> Places(IntPtr top)
+    {
+        List<IntPtr> l = new List<IntPtr>(); IntPtr main = Apps.Owner(top);
+        if (main != top && main != IntPtr.Zero && Apps.Owner(main) == main) { l.Add(top); l.Add(main); } else l.Add(Apps.Front());
+        return l;
     }
     static bool Near(Point a, Point b) { return Math.Abs(a.X - b.X) < 6 && Math.Abs(a.Y - b.Y) < 6; }
 
@@ -69,7 +78,7 @@ static class OnScreen
     public static Pointer.Target Named(IntPtr w, string what, int least)
     {
         List<Pointer.Target> all = ScanSafely(w, false);
-        if (all.Count < 25) foreach (Apps.Win o in Apps.Open()) if (o.Handle == w && Tabs.IsBrowser(o)) { Thread.Sleep(500); all = ScanSafely(w, false); } // browsers need asking twice
+        if (all.Count < 25 && Apps.IsWeb(Apps.Class(w))) { Thread.Sleep(500); all = ScanSafely(w, false); } // these only describe the page after being asked once
         return Pick(all, what, least) ?? Pick(ScanSafely(w, true), what, least);
     }
 

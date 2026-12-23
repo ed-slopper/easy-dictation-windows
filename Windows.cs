@@ -87,9 +87,11 @@ static class Apps
     {
         if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero || (GetWindowLong(h, -20) & 0x80) != 0 || GetWindowTextLength(h) == 0) return false;
         int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0 && !SeeHidden) return false;
-        StringBuilder c = new StringBuilder(64); GetClassName(h, c, 64); string n = c.ToString();
+        string n = Class(h);
         return n != "Progman" && n != "WorkerW" && n != "Shell_TrayWnd" && n != "Windows.UI.Core.CoreWindow";
     }
+    public static string Class(IntPtr h) { StringBuilder c = new StringBuilder(64); GetClassName(h, c, 64); return c.ToString(); }
+    public static bool IsWeb(string cls) { return cls.StartsWith("Chrome_WidgetWin") || cls == "MozillaWindowClass"; } // browsers, and apps built from web pages such as Discord
     static string Title(IntPtr h) { StringBuilder b = new StringBuilder(512); GetWindowText(h, b, 512); return b.ToString(); }
     static string ProcessPath(uint pid)
     {
@@ -191,7 +193,7 @@ static class Apps
             if (f == null) return "Can't find " + what;
             // Remember the name for next time, unless it was only a rough guess.
             string known = Find(what, false, 78) != null && Learned.Add(what, f.Name) ? " (learned)" : "";
-            if (f.Window != null) { Focus(f.Window.Handle); return f.Name + known; }
+            if (f.Window != null) return Focus(f.Window.Handle) ? f.Name + known : "Windows blocked switching to " + f.Name;
             Launch(f.App); return "Opening " + f.Name + known;
         }
         if (verb == "clear")
@@ -238,14 +240,22 @@ static class Apps
     // "Select all, delete" in File Explorer would delete every file, so check what has the focus first.
     static bool InText()
     {
-        StringBuilder cls = new StringBuilder(64); GetClassName(Native.GetForegroundWindow(), cls, 64); string c = cls.ToString();
-        bool files = c == "CabinetWClass" || c == "ExploreWClass" || c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "#32770"; // the last is open and save boxes
-        ControlType k = null;
-        Thread t = new Thread(delegate() { try { k = AutomationElement.FocusedElement.Current.ControlType; } catch (Exception) { } });
-        t.IsBackground = true; t.Start(); t.Join(2000);
-        if (k == ControlType.Edit || k == ControlType.ComboBox || k == ControlType.Document) return true;
-        // Some editors describe themselves loosely; allow those, but never lists of things or a window that shows files.
-        return !files && (k == ControlType.Group || k == ControlType.Text || k == ControlType.Custom || k == ControlType.Pane);
+        string c = Class(Native.GetForegroundWindow()); bool yes = false;
+        Thread t = new Thread(delegate() { try { yes = Editable(AutomationElement.FocusedElement, c); } catch (Exception) { } });
+        t.IsBackground = true; t.Start(); t.Join(2000); return yes;
+    }
+    public static bool Editable(AutomationElement e, string cls)
+    {
+        ControlType k = e.Current.ControlType; object p; bool known = e.TryGetCurrentPattern(ValuePattern.Pattern, out p), locked = known && ((ValuePattern)p).Current.IsReadOnly;
+        if (locked) return false; // includes a web page itself, where "delete" could remove whatever is selected on it
+        if (k == ControlType.Edit || k == ControlType.ComboBox) return true;
+        if (IsWeb(cls)) return (known || e.TryGetCurrentPattern(TextPattern.Pattern, out p)) && (k == ControlType.Document || k == ControlType.Group || k == ControlType.Custom);
+        if (k == ControlType.Document) return true;
+        // Some editors describe themselves loosely, but so do some lists of files. Only allow what is clearly for text.
+        IntPtr h = new IntPtr(e.Current.NativeWindowHandle); object q;
+        bool text = known || e.TryGetCurrentPattern(TextPattern.Pattern, out q) || (h != IntPtr.Zero && Regex.IsMatch(Class(h), "edit|scintilla|memo|richtext", RegexOptions.IgnoreCase));
+        bool files = cls == "CabinetWClass" || cls == "ExploreWClass" || cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "#32770"; // the last is open and save boxes
+        return text && !files && (k == ControlType.Group || k == ControlType.Text || k == ControlType.Custom || k == ControlType.Pane);
     }
     static void Launch(App a) { Process.Start("explorer.exe", "\"shell:AppsFolder\\" + a.Id + "\""); }
     static IntPtr Bring(string name) // the program's window, starting it first if needed
@@ -258,10 +268,15 @@ static class Apps
     }
     public static IntPtr Front()
     {
-        IntPtr h = GetAncestor(Native.GetForegroundWindow(), 3); // 3: the main window that owns any dialog
+        IntPtr h = Owner(Native.GetForegroundWindow());
         if (h != IntPtr.Zero && IsAppWindow(h)) return h;
         foreach (Win w in Open()) if (!IsIconic(w.Handle)) return w.Handle;
         return IntPtr.Zero;
+    }
+    public static IntPtr Owner(IntPtr h) // the main window that a dialog or pop-up belongs to
+    {
+        h = GetAncestor(h, 2); for (int i = 0; i < 10; i++) { IntPtr o = GetWindow(h, 4); if (o == IntPtr.Zero || !IsWindowVisible(o)) break; h = o; }
+        return h;
     }
     public static bool Focus(IntPtr h)
     {
@@ -270,7 +285,7 @@ static class Apps
         {
             Pointer.Nudge(); // Windows only lets a program change the front window if it made the latest input
             SetForegroundWindow(h); Thread.Sleep(60);
-            if (GetAncestor(Native.GetForegroundWindow(), 3) == h) return true;
+            if (Owner(Native.GetForegroundWindow()) == Owner(h)) return true;
         }
         return false;
     }

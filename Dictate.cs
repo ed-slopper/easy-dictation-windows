@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Automation;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -29,9 +30,12 @@ static class Program
         if (args.Length > 0 && args[0] == "--hold") return Tests.Hold();
         if (args.Length > 0 && args[0] == "--media") return Tests.Video(args[1]);
         if (args.Length > 0 && args[0] == "--find") return Tests.Finding(args.Length > 1 ? args[1] : null);
+        if (args.Length > 0 && args[0] == "--crash") return Tests.Crash(args[1]);
+        if (args.Length > 0 && args[0] == "--boxes") return Tests.Boxes(args);
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
         if (args.Length > 0 && args[0] == "--overlay") return Tests.ShowOverlay();
+        if (args.Length > 0 && args[0].StartsWith("-")) return 2;
         bool first;
         using (Mutex m = new Mutex(true, "Local\\DictateTrayApp", out first))
         {
@@ -57,9 +61,18 @@ static class Log
 // ---------------------------------------------------------------- speech to text
 class Whisper : IDisposable
 {
-    Process proc; int port; IntPtr job;
+    Process proc; int port; readonly IntPtr job;
 
     public Whisper()
+    {
+        // Tie the server to this app, so it can never be left running on its own.
+        job = Native.CreateJobObject(IntPtr.Zero, null);
+        Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+        info.Basic.LimitFlags = 0x2000; // kill on close
+        Native.SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(info));
+        Start();
+    }
+    void Start()
     {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string model = Path.Combine(dir, "model.bin");
@@ -71,11 +84,6 @@ class Whisper : IDisposable
             "-m \"" + model + "\" --host 127.0.0.1 --port " + port + " -t 6 -l en -nt -sns");
         si.UseShellExecute = false; si.CreateNoWindow = true; si.WorkingDirectory = Path.GetDirectoryName(exe);
         proc = Process.Start(si);
-        // Tie the server to this app, so it can never be left running on its own.
-        job = Native.CreateJobObject(IntPtr.Zero, null);
-        Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-        info.Basic.LimitFlags = 0x2000; // kill on close
-        Native.SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(info));
         Native.AssignProcessToJobObject(job, proc.Handle);
     }
 
@@ -100,7 +108,22 @@ class Whisper : IDisposable
         return Regex.Replace(h, @"[^\w .,-]", "");
     }
 
-    public string Transcribe(short[] pcm, bool mouse)
+    // If the engine has crashed, start it again and carry on with the same words.
+    public string Transcribe(short[] pcm, bool mouse, bool quick)
+    {
+        try { return Ask(pcm, mouse, quick); }
+        catch (WebException)
+        {
+            if (!proc.WaitForExit(500)) throw;
+            Log.Write("The speech engine stopped, so it was started again."); Start(); WaitReady();
+            return Ask(pcm, mouse, quick);
+        }
+    }
+    public void Crash() { proc.Kill(); proc.WaitForExit(); } // for the self test
+
+    // quick: about twice as fast, but it makes more mistakes. The engine normally works through 30 seconds
+    // of sound however short the clip is; this shortens that to about 15.
+    string Ask(short[] pcm, bool mouse, bool quick)
     {
         // Whisper is unreliable on clips under about a second, so pad with silence.
         int n = Math.Max(pcm.Length + 4800, 20000);
@@ -109,6 +132,7 @@ class Whisper : IDisposable
         const string b = "----dictate7d9f";
         w.Write(Encoding.ASCII.GetBytes("--" + b + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" + b +
             "\r\nContent-Disposition: form-data; name=\"temperature\"\r\n\r\n0.0\r\n--" + b +
+            (quick ? "\r\nContent-Disposition: form-data; name=\"audio_ctx\"\r\n\r\n768\r\n--" + b : "") +
             (mouse ? "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n" + Hint() + "\r\n--" + b : "") +
             "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
         w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
@@ -118,7 +142,7 @@ class Whisper : IDisposable
         w.Write(Encoding.ASCII.GetBytes("\r\n--" + b + "--\r\n")); w.Flush();
 
         HttpWebRequest r = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/inference");
-        r.Method = "POST"; r.Proxy = null; r.Timeout = 60000; r.ContentType = "multipart/form-data; boundary=" + b;
+        r.Method = "POST"; r.Proxy = null; r.Timeout = 30000; r.ContentType = "multipart/form-data; boundary=" + b;
         r.ServicePoint.Expect100Continue = false; r.ContentLength = ms.Length;
         using (Stream s = r.GetRequestStream()) ms.WriteTo(s);
         using (WebResponse resp = r.GetResponse())
@@ -129,7 +153,7 @@ class Whisper : IDisposable
     public void Dispose()
     {
         try { if (!proc.HasExited) proc.Kill(); } catch { }
-        if (job != IntPtr.Zero) { Native.CloseHandle(job); job = IntPtr.Zero; }
+        Native.CloseHandle(job);
     }
 }
 
@@ -202,7 +226,8 @@ class Engine
     readonly Queue<Job> jobs = new Queue<Job>();
     bool busy, active, muted, mouse;               // active: typing speech. mouse: moving the cursor. Never both.
     MouseOp lastMove; string note;
-    int lastTyped;
+    readonly Stack<int> typed = new Stack<int>(); // lengths of the pieces typed since the last command, for "scratch that"
+    void Forget() { lock (typed) typed.Clear(); }
     const int CallWindow = 16000 * 6;             // after "Siri" on its own, wait 6 s for the command
     long clock, calledUntil = -1;                 // counted in samples; -1 means not waiting
 
@@ -226,7 +251,7 @@ class Engine
     public bool Mouse { get { lock (gate) return mouse; } }
     public string Note { get { lock (gate) return note; } }
     public bool Busy { get { lock (gate) return busy || jobs.Count > 0; } }
-    public bool Muted { get { lock (gate) return muted; } set { lock (gate) { muted = value; if (value) { active = mouse = false; held.Clear(); } } dropCurrent = true; Raise(); } }
+    public bool Muted { get { lock (gate) return muted; } set { if (value && Mouse) output.Mouse(new MouseOp("drop", 0, 0)); lock (gate) { muted = value; if (value) { active = mouse = false; held.Clear(); } } dropCurrent = true; Raise(); } }
     void Raise() { Action c = Changed; if (c != null) c(); }
 
     public void SetActive(bool on, bool manual)
@@ -235,7 +260,7 @@ class Engine
         lock (gate) { wasMouse = mouse; if (active == on && !mouse) return; active = on; mouse = false; note = null; if (on) muted = false; }
         if (wasMouse) output.Mouse(new MouseOp("drop", 0, 0)); // never leave the button held down
         Interlocked.Exchange(ref quietTotal, 0);
-        lastTyped = 0;
+        Forget();
         if (manual) dropCurrent = true;
         Raise();
     }
@@ -243,7 +268,7 @@ class Engine
     public void StartMouse()
     {
         lock (gate) { active = false; mouse = true; note = null; lastMove = null; }
-        Interlocked.Exchange(ref quietTotal, 0); lastTyped = 0;
+        Interlocked.Exchange(ref quietTotal, 0); Forget();
         output.Mouse(new MouseOp("warm", 0, 0)); // some apps only list their buttons once they have been asked
         Raise();
     }
@@ -318,9 +343,12 @@ class Engine
         if (!on && j.Seg.Rejected) return;
         if (j.Head && on) return;                 // the full segment will be typed when it ends
         int steps = Voice.Steps(j.Pcm);
-        string text = stt.Transcribe(j.Pcm, Mouse);
+        // Try the quick way for short commands, and listen again properly unless the answer is a clear one.
+        bool pointing = Mouse; string text = null; bool quick = !j.Head && j.Pcm.Length < 16000 * 5 / 2 && (pointing || !on);
+        if (quick) { text = stt.Transcribe(j.Pcm, pointing, true); quick = Commands.Certain(text, pointing); }
+        if (!quick) text = stt.Transcribe(j.Pcm, pointing, false);
         bool doubtful = Voice.Doubtful(text, steps);
-        if (Heard != null) Heard(text + " {v" + steps + (doubtful ? " ignored" : "") + "}");
+        if (Heard != null) Heard(text + " {v" + steps + (quick ? " quick" : "") + (doubtful ? " ignored" : "") + "}");
         if (doubtful && !GateOff) return;
         lock (gate) if (muted || (on && !active && !mouse)) return;
         if (text.Length == 0) return;
@@ -405,7 +433,7 @@ class Engine
     {
         if (!Regex.IsMatch(s, @"\w")) return;
         s += " ";
-        Emit(s, delegate { output.Type(s); lastTyped = s.Length; keysThen = Typist.Count; });
+        Emit(s, delegate { if (keysThen != Typist.Count) Forget(); output.Type(s); lock (typed) typed.Push(s.Length); keysThen = Typist.Count; });
     }
 
     // While you are typing by hand, dictated text and commands wait their turn instead of landing in the middle of it.
@@ -432,17 +460,17 @@ class Engine
             case Do.AppList: Action q = AppsWanted; if (q != null) q(); return;
             case Do.Mouse: StartMouse(); return;
             case Do.Enter:
-                Emit(null, delegate { output.Keys("enter"); lastTyped = 0; });
+                Emit(null, delegate { output.Keys("enter"); Forget(); });
                 if (Active) SetActive(false, false);
                 return;
             case Do.Scratch:
                 lock (gate) if (held.Count > 0 && held[held.Count - 1].Text != null) { held.RemoveAt(held.Count - 1); return; }
                 // If you have typed by hand since, backspacing would delete your own words.
-                Emit(null, delegate { if (keysThen == Typist.Count) output.Backspace(lastTyped); lastTyped = 0; });
+                Emit(null, delegate { int n = 0; if (keysThen != Typist.Count) Forget(); lock (typed) if (typed.Count > 0) n = typed.Pop(); if (n > 0) output.Backspace(n); });
                 return;
-            case Do.Keys: Emit(null, delegate { output.Keys(r.Keys); lastTyped = 0; }); return;
-            case Do.Point: Emit(null, delegate { output.Mouse(MouseWords.Parse(r.Keys)[0]); lastTyped = 0; }); return;
-            case Do.App: Emit(null, delegate { string said = output.App(r.Keys, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); lastTyped = 0; }); return;
+            case Do.Keys: Emit(null, delegate { output.Keys(r.Keys); Forget(); }); return;
+            case Do.Point: Emit(null, delegate { output.Mouse(MouseWords.Parse(r.Keys)[0]); Forget(); }); return;
+            case Do.App: Emit(null, delegate { string said = output.App(r.Keys, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); Forget(); }); return;
         }
     }
 }
@@ -737,7 +765,7 @@ class TrayApp : ApplicationContext
             return Icon.FromHandle(b.GetHicon());
         }
     }
-    protected override void ExitThreadCore() { tray.Visible = false; mic.Dispose(); stt.Dispose(); base.ExitThreadCore(); }
+    protected override void ExitThreadCore() { tray.Visible = false; Pointer.Release(); mic.Dispose(); stt.Dispose(); base.ExitThreadCore(); }
 }
 
 // ---------------------------------------------------------------- self tests (Dictate.exe --test a.wav ..., --mic, --type)
@@ -993,6 +1021,33 @@ static class Tests
         Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
     }
 
+    public static int Boxes(string[] args) // which of these controls, given as window handles, would "delete" be allowed in? Only looks.
+    {
+        for (int i = 1; i < args.Length; i++)
+        {
+            IntPtr h = new IntPtr(long.Parse(args[i])); AutomationElement e = AutomationElement.FromHandle(h);
+            Say(Apps.Class(h) + "=" + (Apps.Editable(e, "Test") ? "yes" : "no") + " " + e.Current.ControlType.ProgrammaticName);
+        }
+        return Done(0);
+    }
+    static short[] Wav(string f)
+    {
+        byte[] d = File.ReadAllBytes(f); int at = 12; while (Encoding.ASCII.GetString(d, at, 4) != "data") at += 8 + BitConverter.ToInt32(d, at + 4);
+        short[] p = new short[Math.Min(BitConverter.ToInt32(d, at + 4), d.Length - at - 8) / 2]; Buffer.BlockCopy(d, at + 8, p, 0, p.Length * 2); return p;
+    }
+    public static int Crash(string wav) // stops the speech engine and checks that it comes back
+    {
+        try
+        {
+            using (Whisper w = new Whisper())
+            {
+                w.WaitReady(); short[] p = Wav(wav); string a = w.Transcribe(p, false, false); w.Crash(); Stopwatch s = Stopwatch.StartNew(); string b = w.Transcribe(p, false, false);
+                bool ok = a.Length > 0 && a == b; Say((ok ? "PASS" : "FAILED") + " heard the same after a crash, back in " + s.ElapsedMilliseconds + "ms"); return Done(ok ? 0 : 1);
+            }
+        }
+        catch (Exception e) { Say("FAILED " + e); return Done(1); }
+    }
+
     class Quiet : Form { protected override bool ShowWithoutActivation { get { return true; } } }
     // Looks for things in its own window, some of them only painted, so they have to be read. Moves nothing.
     // With a marker, looks in the browser window with that title instead.
@@ -1012,6 +1067,13 @@ static class Tests
             Thread.Sleep(1000);
             foreach (string s in new string[] { "home=Home @", "the home button=Home @", "explore=Explore", "notifications=Notifications", "message=Messages", "bookmarks=Bookmarks", "sign in=Sign in", "search=Search", "trending topics=Trending topics", "purple dinosaur=" })
             { string[] p = s.Split((char)61); check("web ", w.Handle, p[0], false, p[1].Length == 0 ? null : p[1]); }
+            string cls = Apps.Class(w.Handle); AutomationElement page = AutomationElement.FromHandle(w.Handle);
+            foreach (string s in new string[] { "Message box=yes", "Tweet box=yes", "Plain box=yes", "Locked box=no", "Explore=no", "Sign in=no", "My files=no", "=no" })
+            {
+                string[] p = s.Split((char)61); AutomationElement e = page.FindFirst(TreeScope.Descendants, p[0].Length == 0 ? new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document) : new PropertyCondition(AutomationElement.NameProperty, p[0]));
+                string got = e == null ? "missing" : Apps.Editable(e, cls) ? "yes" : "no"; ok &= got == p[1];
+                Say((got == p[1] ? "ok   " : "FAIL ") + "delete allowed in " + (p[0].Length == 0 ? "the page itself" : p[0]) + ": " + got + (e == null ? "" : " (" + e.Current.ControlType.ProgrammaticName + ")"));
+            }
             Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
         }
         Form f = new Quiet(); f.Text = "Dictate find test"; f.TopMost = true; f.StartPosition = FormStartPosition.Manual; f.Location = new Point(40, 40); f.ClientSize = new Size(520, 260); f.BackColor = Color.FromArgb(21, 32, 43);
@@ -1023,11 +1085,15 @@ static class Tests
         };
         f.Shown += delegate
         {
+            Form ask = new Quiet(); ask.Text = "Dictate question"; ask.StartPosition = FormStartPosition.Manual; ask.Location = new Point(600, 40); ask.ClientSize = new Size(220, 90);
+            Button yes = new Button(); yes.Text = "Confirm"; yes.SetBounds(50, 30, 100, 32); ask.Controls.Add(yes); ask.Show(f); IntPtr dialog = ask.Handle;
             IntPtr h = f.Handle; Thread t = new Thread(delegate()
             {
                 try
                 {
                     Pointer.RealPixels(); Thread.Sleep(500);
+                    List<IntPtr> order = OnScreen.Places(dialog); bool first = order.Count == 2 && order[0] == dialog && order[1] == h; ok &= first; Say((first ? "ok   " : "FAIL ") + "looks in a pop-up before the window behind it");
+                    check("dialog", dialog, "confirm", false, "Confirm");
                     check("name", h, "start game", false, "Start Game"); check("name", h, "options", false, "Options"); check("name", h, "banana", false, null);
                     check("read", h, "home", true, "Home"); check("read", h, "explore", true, "Explore"); check("read", h, "inventory", true, "Inventory"); check("read", h, "load saved world", true, "Load saved world"); check("read", h, "banana", true, null);
                 }

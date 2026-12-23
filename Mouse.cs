@@ -27,8 +27,8 @@ static class MouseWords
         @"|(?<v>middle|center|centre)\W+(?:of\W+(?:the\W+|my\W+)?)?screen\b" +
         @"|(?<v>top|bottom)" + End + ")";
     static readonly Regex Word = new Regex(
-        @"\G\W*(?:(?:and|then|now|please|go|move|the|mouse|cursor|okay|ok)\b\W*)*(?:(?<right>(?:right|write)\W?(?:click|quick))\b|(?<spot>" + Spot + @")|" +
-        @"(?<dir>up|down|town|left|lift|right|write|rite)\b(?:\W+(?:by\W+)?(?:(?<little>just a little|a little bit|a little|little|a tiny bit|a bit|slightly)|(?<lot>a lot more|a lot|alot|a whole lot|far|way more|lots)|(?<num>" + Number + @")(?:\W+(?:pixels?|times?|steps?))?)\b)?" +
+        @"\G\W*(?:(?:and|then|now|please|go|move|the|mouse|cursor|okay|ok|further|farther)\b\W*)*(?:(?<right>(?:right|write)\W?(?:click|quick))\b|(?<spot>" + Spot + @")|" +
+        @"(?<dir>up|down|town|left|lift|right|write|rite)\b(?:\W+(?:by\W+)?(?:(?<little>just a little|a little bit|a little|little|a tiny bit|a bit|slightly)|(?<lot>a lot more|a lot|alot|a whole lot|far|way more|lots)|further|farther|(?<num>" + Number + @")(?:\W+(?:pixels?|times?|steps?))?)\b)?" +
         @"|(?<double>double\W?(?:click|quick|tap))\b" +
         @"|(?<click>click|clicks|clicked|quick|clique|press|tap|select|click it|click that)\b(?:\W+(?:it|that|here))?" +
         @"|(?<closer>closer|close her|closure|closest|close|nearest|nearer|snap|next|next one|next button|another|other one)\b(?:\W+one\b)?" +

@@ -150,7 +150,7 @@ static class Commands
     // Words Whisper sometimes writes instead of "Siri". Only trusted at the very start of what was said.
     const string Loose = @"(?:" + Name + @"|series|serious|sirius|syria|sari|surrey|sery|siry|cirie|theory|cery|serial|cereal|cyril|syrup|seriously)";
     static readonly Regex Anywhere = new Regex(@"\b(?:(?:hey|ok|okay)\W+)?" + Name + @"\b\W*", RegexOptions.IgnoreCase);
-    static readonly Regex AtStart = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Loose + @"\b\W*", RegexOptions.IgnoreCase);
+    static readonly Regex AtStart = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?(?:" + Loose + @"|see (?:you|ya)(?=\W+(?:open|type|mouse|switch to)\b))\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex OnlyName = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Name + @"\W*$", RegexOptions.IgnoreCase);
     static readonly Regex TypeThenText = new Regex(@"^(?:type|types|typed)\b", RegexOptions.IgnoreCase); // "Siri type buy milk"
 
@@ -228,6 +228,19 @@ static class Commands
         }
         return null;
     }
+    // True if this is a complete command that leaves no doubt, so there is no need to listen to it again more carefully.
+    static readonly Regex Echo = new Regex(@"\b(\w+)\W+\1\b", RegexOptions.IgnoreCase); // "click click" may be the engine repeating itself
+    public static bool Certain(string s, bool mouse)
+    {
+        if (!Regex.IsMatch(s, @"\w") || Echo.IsMatch(s)) return false;
+        if (!mouse) { Hit h = StartsWithName(s) ? Find(s, true, false) : null; return h != null && Certain(h) && !Regex.IsMatch(h.Rest, @"\w"); }
+        List<object> plan = Plan(StripName(s)); if (plan == null || plan.Count == 0) return false;
+        foreach (object o in plan) { Hit h = o as Hit; if (h != null && (!Certain(h) || (h.Rule.Action == Do.Start && Regex.IsMatch(h.Rest, @"\w")))) return false; }
+        return true;
+    }
+    public static Func<string, bool> IsProgram = Apps.IsProgram;
+    static bool Certain(Hit h) { return h.Arg == null || (h.Rule.Keys == "tab" && Tabs.Number(h.Arg) != 0) || (h.Arg.IndexOf((char)124) < 0 && IsProgram(h.Arg)); } // other names deserve a proper listen
+
     static Hit At(string s, int from, int to, bool typing)
     {
         string tail = s.Substring(to); Rule best = null; int len = 0;

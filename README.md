@@ -29,7 +29,7 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 | "Siri, copy" | Selects everything and copies it |
 | "Siri, copy selection" | Copies only what's highlighted |
 | "Siri, paste" / "cut" / "undo" / "redo" / "save" / "find" | The usual shortcut |
-| "Siri, delete" / "delete all" | Deletes everything in the text box (it refuses in file and list views) |
+| "Siri, delete" / "delete all" | Deletes everything in the text box (it refuses in file and list views, and on a web page outside a text box) |
 | "Siri, delete word" / "backspace" | Deletes text |
 | "Siri, new tab" / "close tab" / "next tab" / "go back" / "refresh" | Controls the browser |
 | "Siri, scroll down" / "go to top" / "switch window" / "screenshot" | Gets around Windows |
