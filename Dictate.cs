@@ -32,6 +32,7 @@ static class Program
         if (args.Length > 0 && args[0] == "--find") return Tests.Finding(args.Length > 1 ? args[1] : null);
         if (args.Length > 0 && args[0] == "--crash") return Tests.Crash(args[1]);
         if (args.Length > 0 && args[0] == "--boxes") return Tests.Boxes(args);
+        if (args.Length > 0 && args[0] == "--chats") return Tests.ChatNames(args);
         if (args.Length > 0 && args[0] == "--under") return Tests.Under();
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
@@ -1224,6 +1225,23 @@ static class Tests
         Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
     }
 
+    // Checks how a chat is chosen. Any names given are also looked up in the real Claude window, without opening them.
+    public static int ChatNames(string[] args)
+    {
+        string[] t = { Chats.Tidy("Boat trip house Running"), Chats.Tidy("Keep planning Boat trip Started by Claude from Boat trip house"), "garden plan home", "Garden Shed: paint and test", "notes for tv6", "notes for tv5", "running shoes shop" };
+        string[] ask = { "boat trip", "keep planning", "garden", "garden shed", "notes for TV 6", "TV5", "running shoes", "third", "last", "9", "banana" }; int[] want = { 0, 1, 2, 3, 4, 5, 6, 2, 6, -1, -1 }; int bad = 0;
+        for (int i = 0; i < ask.Length; i++) { int got = Chats.Pick(t, ask[i], "", 65); if (got != want[i]) { bad++; Say("FAIL " + ask[i] + " -> " + got); } }
+        if (Chats.Pick(t, "garden", "garden plan", 65) != 3) { bad++; Say("FAIL moving on from the open chat"); }
+        Say(bad == 0 ? "PASS" : "FAILED");
+        if (args.Length > 1)
+        {
+            Apps.Win w = Chats.Window(true); if (w == null) { Say("Claude isn't open"); return Done(bad); }
+            Stopwatch sw = Stopwatch.StartNew(); List<string> names = new List<string>(); foreach (Chats.Chat c in Chats.List(w.Handle)) names.Add(c.Title);
+            Say(names.Count + " chats (" + sw.ElapsedMilliseconds + "ms) in " + w.Title); foreach (string n in names) Say("  " + n);
+            for (int i = 1; i < args.Length; i++) { int got = Chats.Pick(names, args[i], "", 65); Say(args[i] + " -> " + (got < 0 ? "nothing" : names[got])); }
+        }
+        return Done(bad);
+    }
     public static int Under() // what training would write about the thing under the mouse right now. Only looks.
     {
         for (int i = 0; i < 3; i++)

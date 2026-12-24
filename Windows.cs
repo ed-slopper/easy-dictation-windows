@@ -199,6 +199,10 @@ static class Apps
         if (verb == "open")
         {
             Found f = Find(what, false, 65);
+            if (!IsProgram(what)) // "open holiday" while Claude is in front
+            {
+                Win c = Chats.Window(false); string chat = c == null ? null : Chats.Go(c, what, 75); if (chat != null) return chat;
+            }
             if (f == null && (DateTime.Now - loaded).TotalSeconds > 30) { Load(); f = Find(what, false, 65); } // maybe just installed
             if (f == null) return "Can't find " + what;
             // Remember the name for next time, unless it was only a rough guess.
@@ -212,6 +216,7 @@ static class Apps
             Keyboard.Press("ctrl+a delete"); return null;
         }
         if (verb == "forget") return Learned.Forget(what) ? "Forgot " + what : "Never learned " + what;
+        if (verb == "chat") return Chats.Go(what);
         if (verb == "tab") return Tabs.Go(what);
         if (verb == "goto" || verb == "clickon") return OnScreen.Go(what, verb == "clickon");
         if (verb == "play" || verb == "pause") return Media.Do(verb);

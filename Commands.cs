@@ -171,6 +171,7 @@ static class Commands
     public static readonly NamedRule[] Named = {
         new NamedRule("Browser tab by number", "go to the fourth tab|last tab|tab three", "tab", "(?:" + GoTo + @")?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+tab|tab\W+(?:number\W+)?(?<a>" + Count + "))"),
         new NamedRule("Browser tab by name", "go to the YouTube tab|go to the tab called music", "tab", GoTo + @"(?:tab\W+(?:called\W+|named\W+|with\W+|about\W+|that says\W+)?(?<a>[^,;:!?|]{1,60}?)|(?<a>[^,;:!?|]{1,60}?)\W+tab)"),
+        new NamedRule("Chat in the Claude app", "go to the holiday chat|open the holiday project|Claude tab holiday", "chat", GoTo + @"(?!(?:a|an|new|this|that|the|my)\W+(?:new\W+)?(?:chat|project|session|conversation)\b)(?<a>[^,;:!?|]{1,60}?)\W+(?:chat|project|session|conversation)|(?:" + GoTo + @")?(?:claude|cloud|clod|clawed|claw|clawd)\W+(?:tab|chat|project|session)\W+(?:called\W+|named\W+|number\W+)?(?<a>[^,;:!?|]{1,60}?)"),
         new NamedRule("Two programs side by side", "split Claude and Brave|split screen with Claude", "pair", @"(?:split|side by side)\W+(?:the\W+)?(?:screens?\W+)?(?:(?:between\W+|with\W+)?" + A + @"\W+(?:and|with|next to|beside)\W+|with\W+)" + B),
         new NamedRule("Switch to a program, or open it", "open Claude|open browser|switch to Discord", "open", @"(?:please\W+)?(?:open up|open|opened|opens|opening|pin|launch|switch over to|switched over to|switch to|switched to|switch|tab over to|tab to|bring up|pull up|focus on|focus|run|start|show me|show)\W+" + A),
         new NamedRule("Move the mouse to a button, link or word on screen", "go to home|find settings", "goto", @"(?:(?:go|goto|move|jump|point)\W+(?:over\W+)?(?:to|too|two)|goto|(?:move\W+)?(?:the\W+)?(?:mouse|cursor)\W+to|find|look for|hover over|hover on|where is|where's)\W+(?:the\W+)?" + A),
@@ -180,7 +181,7 @@ static class Commands
         new NamedRule("Forget a learned program name", "forget Brave browser", "forget", @"(?:forget|unlearn)\W+" + A),
         new NamedRule("Close a program", "close Notepad", "close", @"close\W+" + A)
     };
-    static bool AnyName(Rule r) { return r.Keys == "tab" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
+    static bool AnyName(Rule r) { return r.Keys == "tab" || r.Keys == "chat" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
     public static Func<string, bool> AppExists = Apps.Exists;
 
     static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"

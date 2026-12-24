@@ -85,11 +85,12 @@ static class Tabs
 
     public static string Go(string what)
     {
-        List<Apps.Win> open = new List<Apps.Win>(); IntPtr front = Apps.Front();
+        List<Apps.Win> open = new List<Apps.Win>(); IntPtr front = Apps.Front(); int n = Number(what);
+        Apps.Win claude = Only != IntPtr.Zero ? null : Chats.Window(false); // with Claude in front, its chats are the tabs
+        if (claude != null) { string chat = Chats.Go(claude, what, 75); if (chat != null) return chat; if (n != 0) return "No chat number " + what; }
         foreach (Apps.Win w in Apps.Open()) if (IsBrowser(w)) { if (w.Handle == front) open.Insert(0, w); else open.Add(w); }
         if (open.Count == 0) return "No browser open";
         string word = Apps.Norm(what);
-        int n = Number(what);
         if (n == 0 && (word == "next" || word == "previous")) { if (!Apps.Focus(open[0].Handle)) return "Can't reach the browser"; Keyboard.Press(word == "next" ? "ctrl+tab" : "ctrl+shift+tab"); return null; }
         if (n == -1 || (n >= 1 && n <= 8))
         {

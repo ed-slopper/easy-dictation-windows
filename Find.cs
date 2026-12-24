@@ -24,6 +24,7 @@ static class OnScreen
 
         // "Go to Discord": programs come first, then whatever is on screen.
         if (!click && Apps.IsProgram(what)) { tried.Clear(); return Apps.Do("open", what); }
+        Apps.Win c = click ? null : Chats.Window(false); string chat = c == null ? null : Chats.Go(c, what, 75); if (chat != null) { tried.Clear(); return chat; }
         Pointer.Target t = null; List<IntPtr> places = Places(Native.GetForegroundWindow());
         foreach (IntPtr p in places) if (t == null) t = Named(p, what, 70);
         foreach (IntPtr p in places) if (t == null) t = Read(p, what);

@@ -59,6 +59,8 @@ If you type on the keyboard while dictating, it keeps listening but holds your w
 | "Siri, split Claude and Brave" | Those two side by side, opening them if needed |
 | "Siri, go to the fourth tab" / "last tab" / "tab three" | Jumps to that browser tab |
 | "Siri, go to the YouTube tab" | Jumps to the tab whose title fits best, in any open browser window |
+| "Siri, go to the holiday chat" / "open the holiday project" | Opens that chat in the Claude app, from any program |
+| "Siri, go to holiday" / "fourth tab" | The same, while the Claude app is in front. Chats count from the top of its sidebar |
 | "Siri, list programs" | Shows every program it can open |
 
 Program names come from your Start menu, so new ones work without any setup.
@@ -113,4 +115,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, chats in the Claude app are in `Chats.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
