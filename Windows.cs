@@ -82,6 +82,16 @@ static class Apps
         }, IntPtr.Zero);
         return l;
     }
+    public static Rectangle Box(IntPtr h)
+    {
+        RECT r; if (h == IntPtr.Zero || (DwmGetWindowAttribute(h, 9, out r, 16) != 0 && !GetWindowRect(h, out r))) return Rectangle.Empty;
+        return Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+    }
+    public static string Describe(IntPtr h) // for training
+    {
+        uint pid; GetWindowThreadProcessId(h, out pid); Rectangle r = Box(h);
+        return "    program: " + (ProcessPath(pid) ?? "unknown") + "\r\n    window: \"" + Title(h) + "\" class=" + Class(h) + " at " + r.X + "," + r.Y + " size " + r.Width + "x" + r.Height + (IsZoomed(h) ? " maximized" : "") + "\r\n";
+    }
     public static bool SeeHidden;                 // only for a self test that keeps its window out of the way
     static bool IsAppWindow(IntPtr h)
     {

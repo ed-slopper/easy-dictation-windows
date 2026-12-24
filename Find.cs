@@ -72,7 +72,11 @@ static class OnScreen
     static List<Pointer.Target> ScanSafely(IntPtr w, bool text)
     {
         List<Pointer.Target> r = null;
-        Thread t = new Thread(delegate() { try { Pointer.RealPixels(); r = Pointer.Scan(w, text); } catch (Exception e) { Log.Write("Reading names: " + e.GetType().Name); } });
+        Thread t = new Thread(delegate() { 
+            Pointer.RealPixels();
+            for (int i = 0; i < 3 && r == null; i++) // Windows sometimes fails the first time
+                try { r = Pointer.Scan(w, text); } catch (Exception e) { if (i == 2) Log.Write("Reading names: " + e.GetType().Name); else Thread.Sleep(150); }
+        });
         t.IsBackground = true; t.Start(); t.Join(4000); return r ?? new List<Pointer.Target>();
     }
     public static Pointer.Target Named(IntPtr w, string what, int least)

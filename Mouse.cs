@@ -106,6 +106,8 @@ static class Pointer
     // Work in real screen pixels even when Windows display scaling is on.
     public static void RealPixels() { try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { } }
     public static Point Position { get { POINT p; GetCursorPos(out p); return new Point(p.X, p.Y); } }
+    public static IntPtr WindowAt(Point q) { POINT p; p.X = q.X; p.Y = q.Y; return GetAncestor(WindowFromPoint(p), 2); }
+    public static Rectangle Desktop { get { return new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)); } }
     public static IntPtr WindowUnder() { POINT p; GetCursorPos(out p); return GetAncestor(WindowFromPoint(p), 2); }
 
     // Carries out one action. Returns a short note for the on-screen badge, or null.
@@ -130,6 +132,7 @@ static class Pointer
             case "rightclick": Send(8, 0); Send(16, 0); return "Right-clicked";
             case "hold": Send(2, 0); holding = true; return "Holding";
             case "drop": Release(); return "Let go";
+            case "stillwheel": Send(0x800, 0); return null; // turns the wheel by nothing, for the self test
             case "scrollup": Send(0x800, 360); return null;
             case "scrolldown": Send(0x800, -360); return null;
             case "warm": Thread t = new Thread(delegate() { try { RealPixels(); Scan(WindowUnder()); } catch { } }); t.IsBackground = true; t.Start(); return null;
