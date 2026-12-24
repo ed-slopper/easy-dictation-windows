@@ -1,4 +1,4 @@
-// "Go to home": moves the cursor to a button, link or piece of text on screen, by name.
+// "Go to home": presses a button, link or piece of text on screen, by name. "Find home" only moves the cursor there.
 // Names come from the program itself where possible. Otherwise Windows' built-in text reader looks at a picture of
 // the window, which stays in memory only and never leaves the PC.
 using System;
@@ -10,13 +10,20 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Automation;
 
 static class OnScreen
 {
     static string lastSaid = ""; static readonly List<Point> tried = new List<Point>();
 
-    public static string Go(string what, bool click)
+    // Things that are hard to undo are only pointed at, in case a word was misheard. "Click delete" does press them.
+    static readonly Regex Careful = new Regex(@"\b(?:delete|remove|erase|discard|clear|reset|format|uninstall|buy|purchase|pay|checkout|check out|order|donate|transfer|send|post|publish|submit|tweet|reply|unsubscribe|sign out|log ?out|shut down|restart|close|quit|exit|confirm|accept|agree|allow|approve|merge)\b", RegexOptions.IgnoreCase);
+    public static bool OnlyPoint(string name) { return Apps.Norm(name).Split(' ').Length <= 5 && Careful.IsMatch(Apps.Norm(name)); }
+
+    // verb: "goto" moves the cursor there, "clickon" clicks it, and "press" clicks it unless that could do harm.
+    public static string Go(string what, string verb)
     {
+        bool click = verb == "clickon";
         IntPtr w = Apps.Front(); if (w == IntPtr.Zero) return "No window";
         // Saying the same thing again moves on to the next match.
         string said = Apps.Norm(what); bool again = said == lastSaid && tried.Count > 0 && Near(tried[tried.Count - 1], Pointer.Position);
@@ -26,13 +33,45 @@ static class OnScreen
         if (!click && Apps.IsProgram(what)) { tried.Clear(); return Apps.Do("open", what); }
         Apps.Win c = click ? null : Chats.Window(false); string chat = c == null ? null : Chats.Go(c, what, 75); if (chat != null) { tried.Clear(); return chat; }
         Pointer.Target t = null; List<IntPtr> places = Places(Native.GetForegroundWindow());
-        foreach (IntPtr p in places) if (t == null) t = Named(p, what, 70);
+        t = Look(places, what);
+        if (t == null && again) { tried.Clear(); t = Look(places, what); } // it was the only one, so use it again
         foreach (IntPtr p in places) if (t == null) t = Read(p, what);
         if (t == null && !click && !again && Apps.Exists(what)) return Apps.Do("open", what); // perhaps a misheard program name
         if (t == null) { tried.Clear(); return "Can't find " + what; }
         tried.Add(t.Center); Pointer.To(t.Center);
-        if (click) { Thread.Sleep(60); Pointer.Do(new MouseOp("click", 0, 0)); }
+        if (verb == "press" && OnlyPoint(t.Name)) return "Say \"Siri, click " + what + "\" to press it";
+        if (verb != "goto") { Thread.Sleep(60); Pointer.Do(new MouseOp("click", 0, 0)); }
         return t.Name;
+    }
+    // By name, first among what is showing. If nothing there fits well, look further down the page or list and scroll to it.
+    public static Pointer.Target Look(List<IntPtr> places, string what)
+    {
+        Pointer.Target t = null; foreach (IntPtr p in places) if (t == null) t = Named(p, what, 70);
+        if (t != null && Score(what, t.Name) >= 85) return t;
+        foreach (IntPtr p in places) { Pointer.Target far = Further(p, what); if (far != null) return far; }
+        return t;
+    }
+    static Pointer.Target Further(IntPtr w, string what)
+    {
+        Pointer.Target r = null; bool stop = false; Thread t = new Thread(delegate()
+        {
+            try
+            {
+                Pointer.RealPixels(); AutomationElement best = null; int top = 84; string name = null;
+                foreach (AutomationElement e in Pointer.Hidden(w)) { int s = Score(what, e.Cached.Name); if (s > top) { top = s; best = e; name = e.Cached.Name; } }
+                object p; if (best == null || stop || !best.TryGetCurrentPattern(ScrollItemPattern.Pattern, out p)) return;
+                ((ScrollItemPattern)p).ScrollIntoView(); System.Windows.Rect was = System.Windows.Rect.Empty;
+                for (int i = 0; i < 15; i++) // wait until it is showing and has stopped moving
+                {
+                    Thread.Sleep(80); System.Windows.Rect b = best.Current.BoundingRectangle; bool still = b == was; was = b;
+                    if (!still || b.IsEmpty || b.Width < 4 || b.Height < 4 || best.Current.IsOffscreen) continue;
+                    Rectangle box = new Rectangle((int)b.X, (int)b.Y, (int)b.Width, (int)b.Height); Apps.RECT o; Apps.GetWindowRect(w, out o);
+                    if (Rectangle.FromLTRB(o.L, o.T, o.R, o.B).Contains(box.X + box.Width / 2, box.Y + box.Height / 2)) { r = new Pointer.Target { Box = box, Name = name }; return; }
+                }
+            }
+            catch (Exception e) { Log.Write("Looking further down: " + e.GetType().Name); }
+        });
+        t.IsBackground = true; t.Start(); if (!t.Join(4000)) stop = true; return r;
     }
     // Where to look: a pop-up such as "Save changes?" first, then the window it belongs to.
     public static List<IntPtr> Places(IntPtr top)

@@ -188,6 +188,13 @@ static class Pointer
 
     static readonly ControlType[] Words = { ControlType.Text, ControlType.Image, ControlType.Group, ControlType.HeaderItem, ControlType.DataItem };
 
+    // Clickable things that are in the window but scrolled out of view.
+    public static AutomationElementCollection Hidden(IntPtr window)
+    {
+        List<Condition> any = new List<Condition>(); foreach (ControlType k in Kinds) any.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, k));
+        CacheRequest cache = new CacheRequest(); cache.Add(AutomationElement.NameProperty);
+        using (cache.Activate()) return AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, new AndCondition(new OrCondition(any.ToArray()), new PropertyCondition(AutomationElement.IsOffscreenProperty, true), new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
+    }
     // Everything clickable and visible in one window, from Windows' accessibility information.
     public static List<Target> Scan(IntPtr window) { return Scan(window, false); }
     public static List<Target> Scan(IntPtr window, bool text) // text: plain words and pictures instead of clickable things

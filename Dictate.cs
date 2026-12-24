@@ -649,7 +649,8 @@ class Engine
                 return;
             case Do.Keys: Emit(null, delegate { output.Keys(r.Keys); Forget(); }); return;
             case Do.Point: Emit(null, delegate { output.Mouse(MouseWords.Parse(r.Keys)[0]); Forget(); }); return;
-            case Do.App: Emit(null, delegate { string said = output.App(r.Keys, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); Forget(); }); return;
+            case Do.App: string verb = r.Keys == "press" && Mouse ? "goto" : r.Keys; // in mouse mode "click" does the pressing
+                Emit(null, delegate { string said = output.App(verb, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); Forget(); }); return;
         }
     }
 }
@@ -1308,6 +1309,7 @@ static class Tests
         }
         Form f = new Quiet(); f.Text = "Dictate find test"; f.TopMost = true; f.StartPosition = FormStartPosition.Manual; f.Location = new Point(40, 40); f.ClientSize = new Size(520, 260); f.BackColor = Color.FromArgb(21, 32, 43);
         Button a = new Button(); a.Text = "Start Game"; a.BackColor = Color.White; a.SetBounds(30, 200, 110, 32); Button b = new Button(); b.Text = "Options"; b.BackColor = Color.White; b.SetBounds(180, 200, 110, 32); f.Controls.Add(a); f.Controls.Add(b);
+        ListBox far = new ListBox(); far.SetBounds(400, 180, 100, 60); for (int i = 1; i <= 40; i++) far.Items.Add(i == 33 ? "Zebra crossing" : "Row " + i); f.Controls.Add(far);
         f.Paint += delegate(object o, PaintEventArgs e)
         {
             using (Font big = new Font("Segoe UI", 14f, FontStyle.Bold)) using (Font small = new Font("Segoe UI", 9f))
@@ -1330,6 +1332,9 @@ static class Tests
                         string[] made = Directory.GetDirectories(global::Training.Folder); string log = made.Length == 1 ? File.ReadAllText(Path.Combine(made[0], "session.txt")) : ""; Say(log);
                         bool good = made.Length == 1 && made[0].EndsWith("start the game") && log.Contains("thing: Button \"Start Game\"") && log.Contains("KEY: Ctrl+T") && log.Contains("KEY: scroll") && log.Contains("TYPED: 1 ") && Directory.GetFiles(made[0], "*.png").Length == 3; ok &= good; Say((good ? "ok   " : "FAIL ") + "training writes down a click");
                     }
+                    Pointer.Target z = OnScreen.Look(new List<IntPtr> { h }, "zebra crossing"); Apps.RECT fr; Apps.GetWindowRect(h, out fr);
+                    bool there = z != null && z.Name == "Zebra crossing" && new Rectangle(fr.L, fr.T, fr.R - fr.L, fr.B - fr.T).Contains(z.Center) && OnScreen.Named(h, "zebra crossing", 90) != null; ok &= there; Say((there ? "ok   " : "FAIL ") + "scrolls to something further down a list");
+                    bool safe = OnScreen.OnlyPoint("Delete") && OnScreen.OnlyPoint("Send message") && OnScreen.OnlyPoint("Buy now") && !OnScreen.OnlyPoint("Home") && !OnScreen.OnlyPoint("Settings") && !OnScreen.OnlyPoint("How I learned to delete old files and never look back"); ok &= safe; Say((safe ? "ok   " : "FAIL ") + "only points at things that are hard to undo");
                     check("dialog", dialog, "confirm", false, "Confirm");
                     check("name", h, "start game", false, "Start Game"); check("name", h, "options", false, "Options"); check("name", h, "banana", false, null);
                     check("read", h, "home", true, "Home"); check("read", h, "explore", true, "Explore"); check("read", h, "inventory", true, "Inventory"); check("read", h, "load saved world", true, "Load saved world"); check("read", h, "banana", true, null);

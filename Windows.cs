@@ -218,7 +218,7 @@ static class Apps
         if (verb == "forget") return Learned.Forget(what) ? "Forgot " + what : "Never learned " + what;
         if (verb == "chat") return Chats.Go(what);
         if (verb == "tab") return Tabs.Go(what);
-        if (verb == "goto" || verb == "clickon") return OnScreen.Go(what, verb == "clickon");
+        if (verb == "goto" || verb == "clickon" || verb == "press") return OnScreen.Go(what, verb);
         if (verb == "play" || verb == "pause") return Media.Do(verb);
         if (verb == "pair")
         {

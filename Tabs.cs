@@ -88,6 +88,12 @@ static class Tabs
         List<Apps.Win> open = new List<Apps.Win>(); IntPtr front = Apps.Front(); int n = Number(what);
         Apps.Win claude = Only != IntPtr.Zero ? null : Chats.Window(false); // with Claude in front, its chats are the tabs
         if (claude != null) { string chat = Chats.Go(claude, what, 75); if (chat != null) return chat; if (n != 0) return "No chat number " + what; }
+        if (claude == null && Only == IntPtr.Zero) foreach (Apps.Win w in Apps.Open()) if (w.Handle == front && !IsBrowser(w)) // any other program with tabs, such as Notepad
+        {
+            List<Tab> l = ListSafely(front); Tab pick = n == -1 && l.Count > 0 ? l[l.Count - 1] : n > 0 && n <= l.Count ? l[n - 1] : null; int top = 74;
+            if (n == 0) foreach (Tab t in l) { int s = Score(what, t.Title); if (s > top) { top = s; pick = t; } }
+            if (pick != null) return Select(pick, false);
+        }
         foreach (Apps.Win w in Apps.Open()) if (IsBrowser(w)) { if (w.Handle == front) open.Insert(0, w); else open.Add(w); }
         if (open.Count == 0) return "No browser open";
         string word = Apps.Norm(what);
@@ -110,9 +116,10 @@ static class Tabs
         }
         return best == null || score < 130 ? "No tab called " + what : Select(best);
     }
-    static string Select(Tab t)
+    static string Select(Tab t) { return Select(t, true); }
+    static string Select(Tab t, bool browser)
     {
-        if (!Apps.Focus(t.Window)) return "Can't reach the browser";
+        if (!Apps.Focus(t.Window)) return "Can't reach the " + (browser ? "browser" : "window");
         string shown = t.Title.Length > 0 ? t.Title : "Tab " + t.Index; object p;
         try
         {
@@ -124,6 +131,7 @@ static class Tabs
             if (t.Item.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { ((InvokePattern)p).Invoke(); return shown; }
         }
         catch (InvalidOperationException) { }
+        if (!browser) return "Can't open that tab";
         // Otherwise step there with the keyboard.
         if (t.Index <= 8) Keyboard.Press("ctrl+" + t.Index);
         else { Keyboard.Press("ctrl+8"); for (int i = 8; i < t.Index; i++) { Thread.Sleep(30); Keyboard.Press("ctrl+tab"); } }

@@ -57,7 +57,7 @@ If you type on the keyboard while dictating, it keeps listening but holds your w
 | "Siri, split left" / "split right" | Puts this window on one half of the screen |
 | "Siri, split screen" | This window and the last one, side by side |
 | "Siri, split Claude and Brave" | Those two side by side, opening them if needed |
-| "Siri, go to the fourth tab" / "last tab" / "tab three" | Jumps to that browser tab |
+| "Siri, go to the fourth tab" / "last tab" / "tab three" | Jumps to that tab in the browser, or in the program in front if it has tabs |
 | "Siri, go to the YouTube tab" | Jumps to the tab whose title fits best, in any open browser window |
 | "Siri, go to the holiday chat" / "open the holiday project" | Opens that chat in the Claude app, from any program |
 | "Siri, go to holiday" / "fourth tab" | The same, while the Claude app is in front. Chats count from the top of its sidebar |
@@ -99,7 +99,9 @@ Recordings stay on your PC in the `training` folder, which Git ignores. The pict
 
 ### Go to something by name
 
-Say "Siri, go to home" and the cursor moves to the Home button. If a program has that name, it switches to the program instead. "Siri, click home" clicks it too. In mouse mode, leave out "Siri". Say it again to move on to the next match.
+Say "Siri, go to home" in any program and it presses the Home button, link or word, scrolling to it if needed. If a program has that name, it switches to the program instead. "Siri, find home" only moves the cursor there. Say it again to move on to the next match.
+
+A misheard word shouldn't delete or send anything, so "go to" only points at buttons such as Delete, Send, Buy or Close. "Siri, click delete" does press them. In mouse mode, leave out "Siri"; there, "go to" only moves the cursor and "click" presses.
 
 It uses the button and link names programs share with Windows. Where there are none, it reads the words in the window with the text reader built into Windows. That happens on your PC, only when you ask, and the picture isn't saved. It can't find icons that have no name or text.
 

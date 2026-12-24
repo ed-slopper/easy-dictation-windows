@@ -174,14 +174,15 @@ static class Commands
         new NamedRule("Chat in the Claude app", "go to the holiday chat|open the holiday project|Claude tab holiday", "chat", GoTo + @"(?!(?:a|an|new|this|that|the|my)\W+(?:new\W+)?(?:chat|project|session|conversation)\b)(?<a>[^,;:!?|]{1,60}?)\W+(?:chat|project|session|conversation)|(?:" + GoTo + @")?(?:claude|cloud|clod|clawed|claw|clawd)\W+(?:tab|chat|project|session)\W+(?:called\W+|named\W+|number\W+)?(?<a>[^,;:!?|]{1,60}?)"),
         new NamedRule("Two programs side by side", "split Claude and Brave|split screen with Claude", "pair", @"(?:split|side by side)\W+(?:the\W+)?(?:screens?\W+)?(?:(?:between\W+|with\W+)?" + A + @"\W+(?:and|with|next to|beside)\W+|with\W+)" + B),
         new NamedRule("Switch to a program, or open it", "open Claude|open browser|switch to Discord", "open", @"(?:please\W+)?(?:open up|open|opened|opens|opening|pin|launch|switch over to|switched over to|switch to|switched to|switch|tab over to|tab to|bring up|pull up|focus on|focus|run|start|show me|show)\W+" + A),
-        new NamedRule("Move the mouse to a button, link or word on screen", "go to home|find settings", "goto", @"(?:(?:go|goto|move|jump|point)\W+(?:over\W+)?(?:to|too|two)|goto|(?:move\W+)?(?:the\W+)?(?:mouse|cursor)\W+to|find|look for|hover over|hover on|where is|where's)\W+(?:the\W+)?" + A),
+        new NamedRule("Press a button, link or word on screen, or open a program", "go to home|go to settings", "press", @"(?:(?:go|goto|jump)\W+(?:over\W+)?(?:to|too|two)|goto)\W+(?:the\W+)?" + A),
+        new NamedRule("Move the mouse to a button, link or word on screen", "find settings|move to home", "goto", @"(?:(?:move|point)\W+(?:over\W+)?(?:to|too|two)|(?:move\W+)?(?:the\W+)?(?:mouse|cursor)\W+to|find|look for|hover over|hover on|where is|where's)\W+(?:the\W+)?" + A),
         new NamedRule("Click a button, link or word on screen", "click home|press sign in", "clickon", @"(?:click|clicked|press|hit|tap|push|select|choose)\W+(?:on\W+)?(?:the\W+)?" + A),
         new NamedRule("Minimize a program", "minimize Claude", "minimize", @"(?:minimize|minimise|hide)\W+" + A),
         new NamedRule("Maximize a program", "maximize Claude", "maximize", @"(?:maximize|maximise)\W+" + A),
         new NamedRule("Forget a learned program name", "forget Brave browser", "forget", @"(?:forget|unlearn)\W+" + A),
         new NamedRule("Close a program", "close Notepad", "close", @"close\W+" + A)
     };
-    static bool AnyName(Rule r) { return r.Keys == "tab" || r.Keys == "chat" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
+    static bool AnyName(Rule r) { return r.Keys == "tab" || r.Keys == "chat" || r.Keys == "press" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
     public static Func<string, bool> AppExists = Apps.Exists;
 
     static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"
