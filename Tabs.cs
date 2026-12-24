@@ -116,6 +116,18 @@ static class Tabs
         }
         return best == null || score < 130 ? "No tab called " + what : Select(best);
     }
+    public static bool Has(string title) { return Showing(title) != IntPtr.Zero || Find(title) != null; }
+    static IntPtr Showing(string title) // a browser already showing it. In full screen there are no tabs to read, only this.
+    {
+        foreach (Apps.Win w in Apps.Open()) if (IsBrowser(w) && Apps.Norm(Regex.Replace(w.Title, @" [-\u2013\u2014] [^-\u2013\u2014]+$", "")) == Apps.Norm(title)) return w.Handle;
+        return IntPtr.Zero;
+    }
+    public static bool Back(string title) { if (Showing(title) != IntPtr.Zero) return true; Tab t = Find(title); if (t == null) return false; Select(t); return true; }
+    static Tab Find(string title) // the browser tab with exactly this title
+    {
+        foreach (Apps.Win w in Apps.Open()) if (IsBrowser(w)) foreach (Tab t in ListSafely(w.Handle)) if (Apps.Norm(t.Title) == Apps.Norm(title)) return t;
+        return null;
+    }
     static string Select(Tab t) { return Select(t, true); }
     static string Select(Tab t, bool browser)
     {

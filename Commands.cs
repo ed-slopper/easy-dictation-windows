@@ -182,7 +182,8 @@ static class Commands
         new NamedRule("Forget a learned program name", "forget Brave browser", "forget", @"(?:forget|unlearn)\W+" + A),
         new NamedRule("Close a program", "close Notepad", "close", @"close\W+" + A)
     };
-    static bool AnyName(Rule r) { return r.Keys == "tab" || r.Keys == "chat" || r.Keys == "press" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
+    static bool AnyName(Rule r) { return r.Keys == "custom" || r.Keys == "tab" || r.Keys == "chat" || r.Keys == "press" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
+    static readonly Rule CustomRule = new NamedRule("Your own command", "", "custom", "(?!)").Rule; // see Custom.cs
     public static Func<string, bool> AppExists = Apps.Exists;
 
     static readonly Regex MouseThenWords = new Regex(@"^(?:mouse|cursor)\b", RegexOptions.IgnoreCase); // "Siri mouse up up"
@@ -278,13 +279,14 @@ static class Commands
         return true;
     }
     public static Func<string, bool> IsProgram = Apps.IsProgram;
-    static bool Certain(Hit h) { return h.Arg == null || (h.Rule.Keys == "tab" && Tabs.Number(h.Arg) != 0) || (h.Arg.IndexOf((char)124) < 0 && IsProgram(h.Arg)); } // other names deserve a proper listen
+    static bool Certain(Hit h) { return h.Arg == null || h.Rule.Keys == "custom" || (h.Rule.Keys == "tab" && Tabs.Number(h.Arg) != 0) || (h.Arg.IndexOf((char)124) < 0 && IsProgram(h.Arg)); } // other names deserve a proper listen
 
     static Hit At(string s, int from, int to, bool typing)
     {
         string tail = s.Substring(to); Rule best = null; int len = 0;
         foreach (Rule r in All) { if (typing && r.Action == Do.Start) continue; int n = r.Match(tail); if (n > len) { len = n; best = r; } }
         string arg = null;
+        if (best == null) { string mine; int n = Custom.Match(tail, out mine); if (n > 0) { best = CustomRule; len = n; arg = mine; } }
         if (best == null) foreach (NamedRule n in Named)
         {
             Match a = n.Match.Match(tail); if (!a.Success) continue;
@@ -320,6 +322,7 @@ static class Commands
     public static string HelpText()
     {
         StringBuilder b = new StringBuilder("Say \"Siri\" first, then any of these.\r\n\r\n");
+        foreach (string s in Custom.List()) b.Append("Your own command:  ").Append(s).Append("\r\n");
         foreach (Rule r in All)
         {
             string[] show = new string[Math.Min(3, r.Phrases.Length)]; Array.Copy(r.Phrases, show, show.Length);

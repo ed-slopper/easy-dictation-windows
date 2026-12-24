@@ -33,6 +33,7 @@ static class Program
         if (args.Length > 0 && args[0] == "--crash") return Tests.Crash(args[1]);
         if (args.Length > 0 && args[0] == "--boxes") return Tests.Boxes(args);
         if (args.Length > 0 && args[0] == "--chats") return Tests.ChatNames(args);
+        if (args.Length > 0 && args[0] == "--steps") return Tests.CustomSteps(args[1]);
         if (args.Length > 0 && args[0] == "--under") return Tests.Under();
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
@@ -1028,7 +1029,7 @@ static class Tests
     // Checks every phrase in the command table, then each line of a file: "on|text|expected result".
     public static int Text(string file)
     {
-        int bad = 0, n = 0; Learned.Save = false; Learned.Add("Brave browser", "Brave"); Learned.Add("cloud", "Claude");
+        int bad = 0, n = 0; Learned.Save = false; Custom.Use("boat game = run x"); Learned.Add("Brave browser", "Brave"); Learned.Add("cloud", "Claude");
         Commands.AppExists = delegate(string s) { return Regex.IsMatch(s, @"^\|?(claude|brave|browser|discord)(\|(claude|brave))?$", RegexOptions.IgnoreCase); };
         foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
         {
@@ -1242,6 +1243,11 @@ static class Tests
             for (int i = 1; i < args.Length; i++) { int got = Chats.Pick(names, args[i], "", 65); Say(args[i] + " -> " + (got < 0 ? "nothing" : names[got])); }
         }
         return Done(bad);
+    }
+    public static int CustomSteps(string steps) // carries out the steps of one of your own commands
+    {
+        if (steps.StartsWith("look ")) { string[] p = steps.Substring(5).Split(';'); Say("running: " + Custom.Running(p[0].Trim()) + ", tab open: " + Tabs.Has(p[1].Trim())); return Done(0); } // only looks
+        string e = Custom.Steps(steps, delegate { return false; }); Say(e ?? "PASS"); return Done(e == null ? 0 : 1);
     }
     public static int Under() // what training would write about the thing under the mouse right now. Only looks.
     {

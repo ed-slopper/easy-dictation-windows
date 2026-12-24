@@ -95,6 +95,14 @@ Say "Siri, note", then talk. "Siri, stop" saves it. Each note is a text file nam
 
 Say "Siri, train", say what you're about to do, such as "Claude tabs", then click it. "Siri, stop" saves it. For each click it records the program, the window, the name of what you clicked, and three pictures of that window. It also records what you say, and shortcuts such as Ctrl+T, but never the letters you type. A recording doesn't do anything by itself: it's there for you, or a coding assistant, to turn into a new command. Right-click the dot and choose **My training** to see them.
 
+Commands of your own go in `my-commands.txt` next to `Dictate.exe`, one per line:
+
+```
+boat game = run D:\games\boat\play.bat; wait Boat Game - Brave; fullscreen
+```
+
+Then "Siri, boat game" or "Siri, play boat game" runs the file, waits for a window with that title, and makes it full screen. The other steps are `press ctrl+t` and `pause 500` (milliseconds).
+
 Recordings stay on your PC in the `training` folder, which Git ignores. The pictures show whatever is in that window, so don't train on anything private.
 
 ### Go to something by name
@@ -117,4 +125,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, chats in the Claude app are in `Chats.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, chats in the Claude app are in `Chats.cs`, your own commands are in `Custom.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
