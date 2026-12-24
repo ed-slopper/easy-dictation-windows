@@ -85,6 +85,10 @@ Say "Siri, mouse". Until you say "stop", you don't need "Siri" at all: the words
 
 Anything you say in mouse mode that isn't a command is added to `missed-mouse-commands.txt` next to `Dictate.exe`, so you can see what to add. It holds words only, never audio, stays on your PC, and is ignored by git. Right-click the microphone dot and choose "Missed mouse commands" to open it.
 
+### Take a note
+
+Say "Siri, note", then talk. "Siri, stop" saves it. Each note is a text file named by date and time, in a `dic-notes` folder beside the Dictate folder. Right-click the dot and choose **My notes** to open it. "Siri, new line" and "Siri, scratch that" work in notes too. A note also ends after 3 minutes of silence.
+
 ### Go to something by name
 
 Say "Siri, go to home" and the cursor moves to the Home button. If a program has that name, it switches to the program instead. "Siri, click home" clicks it too. In mouse mode, leave out "Siri". Say it again to move on to the next match.
@@ -103,4 +107,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, and learned program names are in `Learned.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, and notes are in `Notes.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.

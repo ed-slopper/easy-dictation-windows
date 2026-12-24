@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-enum Do { Keys, Start, Stop, Enter, Scratch, Help, Mouse, Point, App, AppList }
+enum Do { Keys, Start, Stop, Enter, Scratch, Help, Mouse, Point, App, AppList, Note }
 
 class Rule
 {
@@ -45,8 +45,11 @@ static class Commands
 
     static readonly Rule MouseRule = new Rule("Mouse mode: up, down, left a little, right a lot, closer, click, scroll down, stop", "mouse|mouse mode|move mouse|move the mouse|control the mouse|use the mouse|use mouse|cursor|move cursor|move the cursor|maus|mouth|mouths|mouses", Do.Mouse);
 
+    static readonly Rule NoteRule = new Rule("Take a note, saved in the dic-notes folder, until you say stop", "note|take a note|make a note|notes|new note|make a new note|take a new note|start a note|start a new note|write a note|take notes|make notes|note to self|noted|not", Do.Note);
+
     public static readonly Rule[] All = {
         StartRule,
+        NoteRule,
         new Rule("Stop dictating", "stop|stop dictating|stop dictation|stop dictate|stop listening|stop typing|stop writing|stop it|stop that|stop recording|stop talking|please stop|" +
             "end|end dictation|end dictating|end dictate|end it|end listening|finish|finished|finish dictation|done|i'm done|im done|i am done|all done|we're done|we are done|" +
             "that's all|thats all|that is all|that's it|thats it|that is it|that's enough|that is enough|enough|quit|quit it|quit dictation|quit dictating|quit listening|exit|exit dictation|" +
@@ -152,6 +155,7 @@ static class Commands
     static readonly Regex Anywhere = new Regex(@"\b(?:(?:hey|ok|okay)\W+)?" + Name + @"\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex AtStart = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?(?:" + Loose + @"|see (?:you|ya)(?=\W+(?:open|type|mouse|switch to)\b))\b\W*", RegexOptions.IgnoreCase);
     static readonly Regex OnlyName = new Regex(@"^\W*(?:(?:hey|ok|okay)\W+)?" + Name + @"\W*$", RegexOptions.IgnoreCase);
+    static readonly Regex NoteThenText = new Regex(@"^(?:(?:take|make|start|write|new)\W+(?:a\W+)?(?:new\W+)?notes?|notes?(?:\W+to\W+self)?)\b", RegexOptions.IgnoreCase); // "Siri note buy milk"
     static readonly Regex TypeThenText = new Regex(@"^(?:type|types|typed)\b", RegexOptions.IgnoreCase); // "Siri type buy milk"
 
     const string A = @"(?<a>[^,.;:!?|]{2,40}?)", B = @"(?<b>[^,.;:!?|]{2,40}?)";
@@ -202,7 +206,7 @@ static class Commands
     {
         s = s.Trim(); List<object> plan = new List<object>();
         if (!Regex.IsMatch(s, @"\w")) return plan;
-        if (Regex.Matches(s, @"\w+").Count > 14 && !Regex.IsMatch(s, @"^\W*type\b", RegexOptions.IgnoreCase)) return null;
+        if (Regex.Matches(s, @"\w+").Count > 14 && !Regex.IsMatch(s, @"^\W*(?:type|note|take a note|make a note)\b", RegexOptions.IgnoreCase)) return null;
         List<MouseOp> ops = MouseWords.Parse(s);
         if (ops != null) { foreach (MouseOp o in ops) plan.Add(o); return plan; }
         Hit h = At(s, 0, s.Length - s.TrimStart(' ', ',', '.', '-').Length, false);
@@ -212,6 +216,7 @@ static class Commands
         if (h != null && h.Rule.Action != Do.Stop && (h.Arg == null || AnyName(h.Rule) || AppExists(h.Arg)))
         {
             if (h.Rule.Action == Do.Start) { if (Regex.IsMatch(s, @"^\W*(?:type|typing|start typing)\b", RegexOptions.IgnoreCase)) { plan.Add(h); return plan; } }
+            else if (h.Rule.Action == Do.Note) { plan.Add(h); return plan; }
             else
             {
                 List<object> rest = Plan(h.Rest);
@@ -235,7 +240,7 @@ static class Commands
         if (!Regex.IsMatch(s, @"\w") || Echo.IsMatch(s)) return false;
         if (!mouse) { Hit h = StartsWithName(s) ? Find(s, true, false) : null; return h != null && Certain(h) && !Regex.IsMatch(h.Rest, @"\w"); }
         List<object> plan = Plan(StripName(s)); if (plan == null || plan.Count == 0) return false;
-        foreach (object o in plan) { Hit h = o as Hit; if (h != null && (!Certain(h) || (h.Rule.Action == Do.Start && Regex.IsMatch(h.Rest, @"\w")))) return false; }
+        foreach (object o in plan) { Hit h = o as Hit; if (h != null && (!Certain(h) || ((h.Rule.Action == Do.Start || h.Rule.Action == Do.Note) && Regex.IsMatch(h.Rest, @"\w")))) return false; }
         return true;
     }
     public static Func<string, bool> IsProgram = Apps.IsProgram;
@@ -263,6 +268,7 @@ static class Commands
         {
             Match d = typing ? Match.Empty : TypeThenText.Match(tail);
             best = StartRule;
+            if (!d.Success && !typing) { d = NoteThenText.Match(tail); best = NoteRule; }
             if (!d.Success)
             {
                 d = MouseThenWords.Match(tail); best = MouseRule;
