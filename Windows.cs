@@ -216,6 +216,7 @@ static class Apps
             Keyboard.Press("ctrl+a delete"); return null;
         }
         if (verb == "forget") return Learned.Forget(what) ? "Forgot " + what : "Never learned " + what;
+        if (verb == "untrain") return Trigger.Forget();
         if (verb == "custom") return Custom.Do(what);
         if (verb == "chat") return Chats.Go(what);
         if (verb == "tab") return Tabs.Go(what);

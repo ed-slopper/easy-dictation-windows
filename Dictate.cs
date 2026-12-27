@@ -154,7 +154,7 @@ class Whisper : IDisposable
         w.Write(Encoding.ASCII.GetBytes("--" + b + "\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\ntext\r\n--" + b +
             "\r\nContent-Disposition: form-data; name=\"temperature\"\r\n\r\n0.0\r\n--" + b +
             (quick ? "\r\nContent-Disposition: form-data; name=\"audio_ctx\"\r\n\r\n" + Math.Min(1500, Math.Max(768, n / 320 + 150)) + "\r\n--" + b : "") +
-            (mode == Mode.Mouse || mode == Mode.Again ? "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n" + (mode == Mode.Mouse ? Hint() : NameHint) + "\r\n--" + b : "") +
+            (mode == Mode.Mouse || mode == Mode.Again ? "\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n" + (mode == Mode.Mouse ? Hint() : NameHint + (Commands.OwnWord == null ? "" : " " + Commands.OwnWord + ", type. " + Commands.OwnWord + ", open.")) + "\r\n--" + b : "") +
             "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
         w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
         w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(16000); w.Write(32000); w.Write((short)2); w.Write((short)16);
@@ -239,7 +239,7 @@ class Engine
         public volatile bool Pending;             // a look is under way
         public int Cut; public double Floor;      // where somebody louder than the background began to talk, and how loud that background was
         public int Since; // samples since it was wanted
-        public int Limit = 16000 * 9 / 2; public Rule Opening; // Opening: "Siri, type" was heard once, so the next look can act on it
+        public int Limit = 16000 * 9 / 2; public bool Asked; public Rule Opening; // Opening: "Siri, type" was heard once, so the next look can act on it
         public string Early; public int EarlyAt = -1, EarlySteps; public bool EarlyQuick; // heard during the pause, before it was certain the talking had ended
         public string[] Last = new string[0];     // the words in the previous look
         public readonly List<string> Shown = new List<string>(); public int Length, Keys; // words already typed
@@ -269,6 +269,7 @@ class Engine
     readonly Stack<int> typed = new Stack<int>(); // lengths of the pieces typed since the last command, for "scratch that"
     void Forget() { lock (typed) typed.Clear(); }
     const int CallWindow = 16000 * 6;             // after "Siri" on its own, wait 6 s for the command
+    volatile bool maybe; public bool Maybe { get { return maybe; } } // it only sounded a bit like "Siri"
     volatile string asking = "Siri, ";            // goes in front of what is said after that
     long clock, calledUntil = -1;                 // counted in samples; -1 means not waiting
 
@@ -279,6 +280,29 @@ class Engine
 
     public event Action Changed, HelpWanted, AppsWanted;
     public event Action<string> Notice;
+    bool teaching; int taught;                    // teaching: learning how you say "Siri"
+    public bool Teaching { get { lock (gate) return teaching; } }
+    public void StartTeaching()
+    {
+        SetActive(false, false); Interlocked.Exchange(ref calledUntil, -1); Interlocked.Exchange(ref quietTotal, 0);
+        lock (gate) { teaching = true; taught = 0; note = null; } Raise();
+    }
+    void StopTeaching()
+    {
+        int n; lock (gate) { if (!teaching) return; teaching = false; n = taught; note = null; } Raise();
+        Tell(n == 0 ? "Nothing learned" : "Learned how you say it");
+    }
+    // Each time you say it, both ways of listening get a go, because they mishear differently.
+    void Teach(short[] pcm)
+    {
+        if (Voice.Steps(pcm) < 3) return;
+        string a = stt.Transcribe(pcm, Whisper.Mode.Idle, true), b = stt.Transcribe(pcm, Whisper.Mode.Idle, false); if (Heard != null) Heard("teach " + a + "|" + b);
+        if (Finished.IsMatch(Commands.StripName(b)) || Finished.IsMatch(Commands.StripName(a))) { StopTeaching(); return; }
+        string shown = pcm.Length > 16000 * 7 / 2 ? null : Trigger.Learn(a, b); bool done;
+        lock (gate) { if (!teaching) return; if (shown != null) taught++; done = taught >= Trigger.Times; note = shown == null ? "Again, just the word" : taught + " of " + Trigger.Times + ", heard: " + shown; }
+        if (done) StopTeaching(); else Raise();
+    }
+    static readonly Regex Finished = new Regex(@"^\W*(?:stop|done|i'm done|cancel|finish|finished|end|quit|never mind|that's it)(?:\W+(?:it|now|training))?\W*$", RegexOptions.IgnoreCase);
     public event Action<string> Saying;           // what is being said, for the badge. Null when it was nothing after all
     public long Clock { get { return Interlocked.Read(ref clock); } }
     public static bool Live = true;               // the self tests can switch off typing while you talk
@@ -299,13 +323,13 @@ class Engine
     public bool Mouse { get { lock (gate) return mouse; } }
     public string Note { get { lock (gate) return note; } }
     public bool Busy { get { lock (gate) return busy || jobs.Count > 0; } }
-    public bool Muted { get { lock (gate) return muted; } set { if (value) EndNote(); if (value && Mouse) output.Mouse(new MouseOp("drop", 0, 0)); lock (gate) { muted = value; if (value) { active = mouse = false; held.Clear(); } } dropCurrent = true; Raise(); } }
+    public bool Muted { get { lock (gate) return muted; } set { if (value) EndNote(); if (value && Mouse) output.Mouse(new MouseOp("drop", 0, 0)); lock (gate) { muted = value; if (value) { active = mouse = teaching = false; held.Clear(); } } dropCurrent = true; Raise(); } }
     void Raise() { Action c = Changed; if (c != null) c(); }
 
     public void SetActive(bool on, bool manual)
     {
         bool wasMouse; EndNote();
-        lock (gate) { wasMouse = mouse; if (active == on && !mouse) return; active = on; mouse = false; note = null; if (on) muted = false; }
+        lock (gate) { wasMouse = mouse; teaching = false; if (active == on && !mouse) return; active = on; mouse = false; note = null; if (on) muted = false; }
         if (wasMouse) output.Mouse(new MouseOp("drop", 0, 0)); // never leave the button held down
         Interlocked.Exchange(ref quietTotal, 0);
         Forget();
@@ -331,7 +355,7 @@ class Engine
     public void StartMouse()
     {
         EndNote();
-        lock (gate) { active = false; mouse = true; note = null; lastMove = null; }
+        lock (gate) { active = teaching = false; mouse = true; note = null; lastMove = null; }
         Interlocked.Exchange(ref quietTotal, 0); Forget();
         output.Mouse(new MouseOp("warm", 0, 0)); // some apps only list their buttons once they have been asked
         Raise();
@@ -340,7 +364,7 @@ class Engine
     public void Feed(short[] f)
     {
         if (dropCurrent) { seg = null; loud = 0; preroll.Clear(); dropCurrent = false; }
-        bool isActive, isMouse, isNote; lock (gate) { if (muted) return; isMouse = mouse; isNote = book != null; isActive = active || mouse; }
+        bool isActive, isMouse, isNote, isLesson; lock (gate) { if (muted) return; isLesson = teaching; isMouse = mouse; isNote = book != null; isActive = active || mouse; }
         long now = Interlocked.Add(ref clock, f.Length), until = Interlocked.Read(ref calledUntil);
         if (until >= 0 && now > until && seg == null && !Busy) { Interlocked.Exchange(ref calledUntil, -1); Raise(); }
         double sum = 0; for (int i = 0; i < f.Length; i++) sum += (double)f[i] * f[i];
@@ -359,9 +383,10 @@ class Engine
             if (loud >= 3)                        // most of the last 150 ms
             {
                 seg = new Segment(); seg.Start = now; foreach (short[] p in preroll) seg.Pcm.AddRange(p);
-                seg.Level = rms; seg.Voiced = 3; Array.Clear(recent, 0, recent.Length); seg.Wanted = until >= 0;
+                seg.Level = rms; seg.Voiced = 3; Array.Clear(recent, 0, recent.Length); seg.Wanted = until >= 0 || isLesson;
                 preroll.Clear(); loud = 0; quiet = 0; Interlocked.Exchange(ref quietTotal, 0);
             }
+            else if (isLesson && !Busy) { if (Interlocked.Add(ref quietTotal, f.Length) > IdleTimeout) StopTeaching(); }
             else if (isActive && !Busy && Interlocked.Add(ref quietTotal, f.Length) > (isNote ? NoteTimeout : isMouse ? MouseTimeout : IdleTimeout)) SetActive(false, false);
             return;
         }
@@ -440,7 +465,7 @@ class Engine
             t = stt.Transcribe(p, Whisper.Mode.Idle, true); if (Commands.FromName(t) != null) { pcm = p; return t; }
             if (!Commands.MaybeName(t)) continue;
             string again = stt.Transcribe(p, Whisper.Mode.Again, true), from = Commands.FromName(again);
-            if (from != null && Commands.Shares(from, t)) { pcm = p; return again; }
+            if (from != null && (Commands.Shares(from, t) || (Commands.IsOnlyName(from) && Commands.MaybeOnlyName(t)))) { pcm = p; return again; }
         }
         return t;
     }
@@ -462,6 +487,7 @@ class Engine
     void Handle(Job j, bool on)
     {
         Segment s = j.Seg; string text; int steps; bool quick;
+        if (Teaching) { if (j.Kind == Look.Final) Teach(j.Pcm); return; }
         if (j.Kind == Look.Wake)
         {
             if (on || Voice.Steps(j.Pcm) < 4) return;
@@ -469,7 +495,7 @@ class Engine
             string from = Commands.FromName(text); if (from == null) return;
             lock (gate) s.Wanted = true;
             Hit h = Commands.Find(from, true, false);
-            if (h != null && Commands.Opens(h.Rule)) { s.Opened = true; Open(h.Rule); }
+            if (h != null && Commands.Opens(h.Rule) && h.Rule.Action != Do.Train) { s.Opened = true; Open(h.Rule); }
             return;
         }
         if (j.Kind == Look.Call)                  // somebody has just started talking: is it "Siri"?
@@ -478,11 +504,16 @@ class Engine
             short[] p = j.Pcm; if (j.Cut > 0 && p.Length - j.Cut > 8000) { p = new short[j.Pcm.Length - j.Cut]; Array.Copy(j.Pcm, j.Cut, p, 0, p.Length); }
             Stopwatch took = Stopwatch.StartNew(); text = stt.Transcribe(p, Whisper.Mode.Idle, true); if (took.ElapsedMilliseconds > Slow) Interlocked.Exchange(ref restUntil, Clock + 16000 * 10);
             string from = Commands.FromName(text); if (Heard != null) Heard("?" + text);
+            if (from == null && !s.Asked && Commands.MaybeOnlyName(text)) // "Sorry"? Ask once more, listening for the name
+            {
+                s.Asked = true; string again = stt.Transcribe(p, Whisper.Mode.Again, true); if (Heard != null) Heard("??" + again);
+                if (Commands.IsOnlyName(again)) from = text = again;
+            }
             bool wanted; lock (gate) wanted = s.Wanted;
             if (!wanted) { if (from == null) return; s.Limit = 16000 * 13 / 2; lock (gate) s.Wanted = true; }
             Caption(from ?? text);
             // "Siri, type buy milk" can start typing already. Two looks have to agree, and more words must follow, because "Siri, start" may still become "Siri, start Discord".
-            Hit h = from == null ? null : Commands.Find(from, true, false); Rule opens = h != null && Commands.Opens(h.Rule) && Regex.IsMatch(h.Rest, @"\w{2}") ? h.Rule : null;
+            Hit h = from == null ? null : Commands.Find(from, true, false); Rule opens = h != null && Commands.Opens(h.Rule) && h.Rule.Action != Do.Train && Regex.IsMatch(h.Rest, @"\w{2}") ? h.Rule : null;
             if (opens != null && opens == s.Opening) { s.Opened = true; Open(opens); }
             s.Opening = opens; return;
         }
@@ -521,7 +552,7 @@ class Engine
         Action<string> show = Saying; if (show == null) return;
         if (text == null) { show(null); return; }
         int name = Commands.NameAt(text); if (name > 0) text = text.Substring(name);
-        if (Regex.IsMatch(text, @"\w")) show(Commands.IsOnlyName(text) ? "Yes?" : text.Trim());
+        if (Regex.IsMatch(text, @"\w")) show(Commands.IsOnlyName(text) || (!Active && Commands.IsOnlyLoose(text)) ? "Yes?" : text.Trim());
     }
     // Without the "Siri, type" that started it. Null if that part can't be found.
     static string Body(Segment s, string text)
@@ -591,7 +622,9 @@ class Engine
         {
             bool on = Active;
             if (Training && Mumbled.IsMatch(text)) text = "Siri, stop";
-            if (Commands.IsOnlyName(text)) { asking = "Siri, "; Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
+            if (!on && !Mouse && !Commands.IsOnlyLoose(text) && Commands.IsOnlyUnsure(text)) { asking = Regex.Replace(text, @"\W+$", "") + ", "; maybe = true; Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
+            maybe = false;
+            if (Commands.IsOnlyName(text) || (!on && Commands.IsOnlyLoose(text))) { asking = "Siri, "; Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
             if (Mouse)
             {
                 List<MouseOp> ops = MouseWords.Parse(Commands.StripName(text));
@@ -622,6 +655,7 @@ class Engine
             if (h == null) { if (on) TypeText(text); return; }
             if (on) TypeText(h.Before);
             Run(h);
+            if (Teaching) return;
             if (on && !Active && !Mouse) return;  // stopped: drop anything said after it
             text = Capital(h.Rest);
         }
@@ -682,6 +716,7 @@ class Engine
             case Do.Help: Action w = HelpWanted; if (w != null) w(); return;
             case Do.AppList: Action q = AppsWanted; if (q != null) q(); return;
             case Do.Mouse: StartMouse(); return;
+            case Do.Teach: StartTeaching(); return;
             case Do.Enter:
                 Emit(null, delegate { output.Keys("enter"); Forget(); });
                 if (Active) SetActive(false, false);
@@ -953,11 +988,11 @@ class TrayApp : ApplicationContext
         AppDomain.CurrentDomain.ProcessExit += delegate { Hush.Off(); };
         IntPtr force = overlay.Handle; // created on this thread so BeginInvoke works
         stt = new Whisper(); stt.WaitReady();
-        engine = new Engine(stt, new Keyboard());
+        Trigger.Load(); engine = new Engine(stt, new Keyboard());
         toggle = new MenuItem("", delegate { engine.SetActive(!engine.Active, true); });
         mute = new MenuItem("Microphone off", delegate { engine.Muted = !engine.Muted; });
         startup = new MenuItem("Start with Windows", delegate { SetStartup(!startup.Checked); });
-        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("Programs I can open", delegate { ShowApps(); }), new MenuItem("Missed mouse commands", delegate { ShowMissed(); }), new MenuItem("My training", delegate { Directory.CreateDirectory(global::Training.Folder); Process.Start("explorer.exe", "\"" + global::Training.Folder + "\""); }), new MenuItem("My notes", delegate { Directory.CreateDirectory(Notes.Folder); Process.Start("explorer.exe", "\"" + Notes.Folder + "\""); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
+        tray.ContextMenu = new ContextMenu(new MenuItem[] { toggle, mute, new MenuItem("What can I say?", delegate { ShowHelp(); }), new MenuItem("Programs I can open", delegate { ShowApps(); }), new MenuItem("Missed mouse commands", delegate { ShowMissed(); }), new MenuItem("Train the trigger word", delegate { engine.StartTeaching(); }), new MenuItem("My training", delegate { Directory.CreateDirectory(global::Training.Folder); Process.Start("explorer.exe", "\"" + global::Training.Folder + "\""); }), new MenuItem("My notes", delegate { Directory.CreateDirectory(Notes.Folder); Process.Start("explorer.exe", "\"" + Notes.Folder + "\""); }), new MenuItem("-"), startup, new MenuItem("Quit", delegate { ExitThread(); }) });
         tray.ContextMenu.Popup += delegate { startup.Checked = GetStartup(); };
         tray.DoubleClick += delegate { engine.SetActive(!engine.Active, true); };
         engine.Changed += delegate { try { overlay.BeginInvoke((Action)Refresh); } catch (InvalidOperationException) { } };
@@ -983,7 +1018,7 @@ class TrayApp : ApplicationContext
         toggle.Text = (on ? "Stop dictating" : "Start dictating") + (hotkey != null && hotkey.Ok ? "\tCtrl+Alt+D" : "");
         mute.Checked = off;
         if (off) saying = null;
-        if (saying != null) overlay.Set(saying, true); else if (notice != null) overlay.Set(notice); else if (engine.Called) overlay.Set("Yes?"); else if (engine.Holding) overlay.Set("Waiting for you"); else if (engine.Mouse) overlay.Set(engine.Note ?? "Mouse"); else if (engine.Training) overlay.Set("Training: watching"); else if (engine.Noting) overlay.Set(engine.Busy ? "Writing note..." : "Note: listening"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
+        if (saying != null) overlay.Set(saying, true); else if (notice != null) overlay.Set(notice); else if (engine.Teaching) overlay.Set(engine.Note ?? "Say your word " + Trigger.Times + " times", true); else if (engine.Called) overlay.Set(engine.Maybe ? "Siri?" : "Yes?", !engine.Maybe); else if (engine.Holding) overlay.Set("Waiting for you"); else if (engine.Mouse) overlay.Set(engine.Note ?? "Mouse"); else if (engine.Training) overlay.Set("Training: watching"); else if (engine.Noting) overlay.Set(engine.Busy ? "Writing note..." : "Note: listening"); else if (on) overlay.Set(engine.Busy ? "Writing..." : "Listening"); else overlay.Hide();
     }
     static void ShowMissed()
     {
@@ -1052,7 +1087,7 @@ static class Tests
     {
         try
         {
-            Learned.Save = false; Learned.Add("Brave browser", "Brave"); Learned.Add("Discord", "Discord"); Learned.Add("Claude", "Claude");
+            Learned.Save = Trigger.Save = false; Trigger.Use(Environment.GetEnvironmentVariable("DICTATE_NAMES") ?? ""); Learned.Add("Brave browser", "Brave"); Learned.Add("Discord", "Discord"); Learned.Add("Claude", "Claude");
             Engine.GateOff = Environment.GetEnvironmentVariable("DICTATE_GATEOFF") == "1";
             using (Whisper w = new Whisper())
             {
@@ -1086,7 +1121,7 @@ static class Tests
     // Checks every phrase in the command table, then each line of a file: "on|text|expected result".
     public static int Text(string file)
     {
-        int bad = 0, n = 0; Learned.Save = false; Custom.Use("boat game = run x"); Learned.Add("Brave browser", "Brave"); Learned.Add("cloud", "Claude");
+        int bad = 0, n = 0; Learned.Save = Trigger.Save = false; Custom.Use("boat game = run x"); Commands.IsProgram = delegate(string s) { return Regex.IsMatch(s, "^(?:claude|brave|discord)$", RegexOptions.IgnoreCase); }; Learned.Add("Brave browser", "Brave"); Learned.Add("cloud", "Claude");
         Commands.AppExists = delegate(string s) { return Regex.IsMatch(s, @"^\|?(claude|brave|browser|discord)(\|(claude|brave))?$", RegexOptions.IgnoreCase); };
         foreach (Rule r in Commands.All) foreach (string p in r.Phrases)
         {
@@ -1096,9 +1131,10 @@ static class Tests
         }
         foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
         {
+            if (line.StartsWith("names ")) { Trigger.Use(line.Substring(6).Trim()); continue; }
             string[] a = line.Split((char)124); if (a.Length < 3) continue; n++;
             Recorder o = new Recorder(); Engine e = new Engine(null, o); e.SetActive(a[0] == "on", false); if (a[0] == "mouse") e.StartMouse(); e.Process(a[1]);
-            string want = string.Join("|", a, 2, a.Length - 2), got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Mouse ? "{mouse}" : e.Active ? "{on}" : "{off}");
+            string want = string.Join("|", a, 2, a.Length - 2), got = o.Sb + (e.Called ? "{waiting}" : "") + (e.Teaching ? "{teach}" : e.Mouse ? "{mouse}" : e.Active ? "{on}" : "{off}");
             if (got != want) { bad++; Say("FAIL [" + a[1] + "] expected " + want + " got " + got); }
         }
         Say((n - bad) + " of " + n + " passed"); return Done(bad == 0 ? 0 : 1);
