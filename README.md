@@ -74,6 +74,7 @@ Once a name has worked, it's learned: after "Siri, go to Brave browser", just "S
 | "Siri, search nano banana" / "search for cheap flights" | Searches from the address bar of Brave, from any program, opening Brave if needed. Without Brave it uses another browser. The page you're on stays open unless it's a new tab or another search |
 | "Siri, search", then the words | The same, with a pause in between |
 | "Siri, click first link" / "open the third result" / "last link" | Opens that link, counting from the first one showing. Search results and headlines come first, and marked ads are skipped |
+| "Siri, click the button in the middle" / "click middle" | Goes to the middle of the page or window, locks onto the nearest button or link, and clicks it. Works in any program that shares its buttons with Windows |
 
 ### Move the mouse
 

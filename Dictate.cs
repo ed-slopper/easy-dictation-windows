@@ -1218,7 +1218,9 @@ static class Tests
         if (w == null) { Say("FAIL no test window"); return Done(1); }
         List<Web.Link> l = new List<Web.Link>(); Stopwatch sw = null; for (int i = 0; i < 6 && l.Count == 0; i++) { if (i > 0) Thread.Sleep(400); sw = Stopwatch.StartNew(); l = Web.Links(w.Handle); }
         Say(l.Count + " links in " + sw.ElapsedMilliseconds + "ms"); foreach (Web.Link x in l) Say("     " + (x.Showing ? "showing " : "further ") + (x.Main ? "main " : "     ") + x.Name + " " + x.Press);
-        for (int i = 2; i < args.Length; i++) { string[] p = args[i].Split((char)61); Web.Link x = Web.Pick(l, Tabs.Number(p[0])); string got = x == null ? "" : x.Name; bool good = p[1].Length == 0 ? x == null : got.StartsWith(p[1]); ok &= good; Say((good ? "ok   " : "FAIL ") + p[0] + " -> " + got); }
+        Stopwatch ms = Stopwatch.StartNew(); Point c = OnScreen.Center(w.Handle); Pointer.Target mid = OnScreen.Nearest(w.Handle, c); string near = mid == null ? "" : mid.Name; Say("     nearest the middle " + c + " -> " + near + " (" + ms.ElapsedMilliseconds + "ms)");
+        for (int i = 2; i < args.Length; i++) if (args[i].StartsWith("middle=")) { bool good = near == args[i].Substring(7); ok &= good; Say((good ? "ok   " : "FAIL ") + args[i]); }
+            else { string[] p = args[i].Split((char)61); Web.Link x = Web.Pick(l, Tabs.Number(p[0])); string got = x == null ? "" : x.Name; bool good = p[1].Length == 0 ? x == null : got.StartsWith(p[1]); ok &= good; Say((good ? "ok   " : "FAIL ") + p[0] + " -> " + got); }
         Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
     }
 
@@ -1391,6 +1393,7 @@ static class Tests
                     bool there = z != null && z.Name == "Zebra crossing" && new Rectangle(fr.L, fr.T, fr.R - fr.L, fr.B - fr.T).Contains(z.Center) && OnScreen.Named(h, "zebra crossing", 90) != null; ok &= there; Say((there ? "ok   " : "FAIL ") + "scrolls to something further down a list");
                     bool safe = OnScreen.OnlyPoint("Delete") && OnScreen.OnlyPoint("Send message") && OnScreen.OnlyPoint("Buy now") && !OnScreen.OnlyPoint("Home") && !OnScreen.OnlyPoint("Settings") && !OnScreen.OnlyPoint("How I learned to delete old files and never look back"); ok &= safe; Say((safe ? "ok   " : "FAIL ") + "only points at things that are hard to undo");
                     check("dialog", dialog, "confirm", false, "Confirm");
+                    foreach (IntPtr x in new IntPtr[] { h, dialog }) { Point c = OnScreen.Center(x); Pointer.Target m = OnScreen.Nearest(x, c); string want = x == h ? "Options" : "Confirm"; bool hit = m != null && m.Name == want; ok &= hit; Say((hit ? "ok   " : "FAIL ") + "nearest the middle -> " + (m == null ? "nothing" : m.Name)); }
                     check("name", h, "start game", false, "Start Game"); check("name", h, "options", false, "Options"); check("name", h, "banana", false, null);
                     check("read", h, "home", true, "Home"); check("read", h, "explore", true, "Explore"); check("read", h, "inventory", true, "Inventory"); check("read", h, "load saved world", true, "Load saved world"); check("read", h, "banana", true, null);
                 }

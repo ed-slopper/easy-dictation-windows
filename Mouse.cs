@@ -41,6 +41,7 @@ static class MouseWords
     // Null unless every word is a mouse word, so ordinary talk in the room does nothing.
     public static List<MouseOp> Parse(string s)
     {
+        if (Commands.IsMiddle(s)) return null;    // "click the middle" is one command, not a click and then a move
         List<MouseOp> ops = new List<MouseOp>(); int at = 0;
         while (!Tail.IsMatch(s, at))
         {
@@ -99,7 +100,7 @@ static class Pointer
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
 
-    public class Target { public Rectangle Box; public string Name; public Point Center { get { return new Point(Box.X + Box.Width / 2, Box.Y + Box.Height / 2); } } }
+    public class Target { public Rectangle Box; public string Name; public bool Minor; public Point Center { get { return new Point(Box.X + Box.Width / 2, Box.Y + Box.Height / 2); } } }
     static readonly List<Point> visited = new List<Point>();
     static bool holding; static Point anchor; // where "closer" was first said; repeats go to the next nearest from there
 
@@ -206,7 +207,7 @@ static class Pointer
         foreach (ControlType k in text ? Words : Kinds) any.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, k));
         Condition want = new AndCondition(new OrCondition(any.ToArray()), new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsEnabledProperty, true));
         CacheRequest cache = new CacheRequest(); cache.AutomationElementMode = AutomationElementMode.None;
-        cache.Add(AutomationElement.BoundingRectangleProperty); cache.Add(AutomationElement.NameProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty); cache.Add(AutomationElement.NameProperty); cache.Add(AutomationElement.ControlTypeProperty);
         AutomationElement root = AutomationElement.FromHandle(window); AutomationElementCollection all;
         using (cache.Activate()) all = root.FindAll(TreeScope.Descendants, want);
         foreach (AutomationElement e in all)
@@ -216,7 +217,7 @@ static class Pointer
             Rectangle box = Rectangle.Intersect(win, new Rectangle((int)b.X, (int)b.Y, (int)b.Width, (int)b.Height));
             if (box.Width < 4 || box.Height < 4 || (double)box.Width * box.Height > 0.4 * win.Width * win.Height) continue;
             if (e.Cached.Name == "System" && b.Y < r.T + 40) continue; // the hidden title-bar menu
-            Target t = new Target(); t.Box = box; t.Name = e.Cached.Name; list.Add(t);
+            Target t = new Target(); t.Box = box; t.Name = e.Cached.Name; ControlType k = e.Cached.ControlType; t.Minor = k == ControlType.Edit || k == ControlType.ListItem || k == ControlType.TreeItem; list.Add(t);
         }
         return list;
     }

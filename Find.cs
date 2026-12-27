@@ -43,6 +43,47 @@ static class OnScreen
         if (verb != "goto") { Thread.Sleep(60); Pointer.Do(new MouseOp("click", 0, 0)); }
         return t.Name;
     }
+    // "Click the button in the middle": goes to the middle, locks onto the nearest button or link, and clicks it.
+    public static string Middle()
+    {
+        IntPtr top = Native.GetForegroundWindow(), w = Places(top)[0]; if (w == IntPtr.Zero) return "No window";
+        Point mid = Center(w); Pointer.To(mid); Pointer.Target t = Nearest(w, mid);
+        if (t == null) return "No button near the middle";
+        if (Native.GetForegroundWindow() != top) return "The window changed";
+        Thread.Sleep(80); Pointer.To(t.Center); string name = string.IsNullOrWhiteSpace(t.Name) ? "Button" : t.Name.Trim();
+        if (OnlyPoint(name)) return "Say \"Siri, click\" to press " + name; // nobody named it, so be careful
+        Thread.Sleep(60); Pointer.Do(new MouseOp("click", 0, 0)); return name;
+    }
+    public static Point Center(IntPtr w) // of the page if there is one, because the bars above it push its middle down
+    {
+        Rectangle all = Apps.Box(w), best = all; if (!Apps.IsWeb(Apps.Class(w))) return new Point(all.X + all.Width / 2, all.Y + all.Height / 2);
+        Thread t = new Thread(delegate()
+        {
+            try
+            {
+                Pointer.RealPixels(); double most = 0.2 * all.Width * all.Height;
+                foreach (AutomationElement d in AutomationElement.FromHandle(w).FindAll(TreeScope.Descendants, new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document), new PropertyCondition(AutomationElement.IsOffscreenProperty, false))))
+                {
+                    System.Windows.Rect b = d.Current.BoundingRectangle; if (b.IsEmpty) continue;
+                    Rectangle r = Rectangle.Intersect(all, new Rectangle((int)b.X, (int)b.Y, (int)b.Width, (int)b.Height)); if ((double)r.Width * r.Height > most) { most = (double)r.Width * r.Height; best = r; }
+                }
+            }
+            catch (Exception) { }
+        });
+        t.IsBackground = true; t.Start(); t.Join(2000); return new Point(best.X + best.Width / 2, best.Y + best.Height / 2);
+    }
+    public static Pointer.Target Nearest(IntPtr w, Point p)
+    {
+        List<Pointer.Target> all = ScanSafely(w, false); if (all.Count < 25 && Apps.IsWeb(Apps.Class(w))) { Thread.Sleep(500); all = ScanSafely(w, false); }
+        Rectangle box = Apps.Box(w); double reach = 0.4 * Math.Min(box.Width, box.Height), least = double.MaxValue; Pointer.Target best = null;
+        foreach (Pointer.Target t in all)
+        {
+            double dx = Math.Max(0, Math.Max(t.Box.Left - p.X, p.X - t.Box.Right)), dy = Math.Max(0, Math.Max(t.Box.Top - p.Y, p.Y - t.Box.Bottom)), edge = Math.Sqrt(dx * dx + dy * dy); if (edge > reach) continue;
+            // Text boxes and list rows only win if no button or link is about as close.
+            double d = edge + 0.1 * Math.Sqrt(Math.Pow(t.Center.X - p.X, 2) + Math.Pow(t.Center.Y - p.Y, 2)) + (t.Minor ? 0.15 * reach : 0); if (d < least) { least = d; best = t; }
+        }
+        return best;
+    }
     // By name, first among what is showing. If nothing there fits well, look further down the page or list and scroll to it.
     public static Pointer.Target Look(List<IntPtr> places, string what)
     {
