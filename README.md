@@ -124,7 +124,7 @@ It uses the button and link names programs share with Windows. Where there are n
 
 "Siri, type" switches straight to typing. "Closer" relies on the accessibility information apps give Windows, so it can't find buttons in most games.
 
-A small pulsing badge shows in the top left while it's listening. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
+A small badge shows in the top left. It appears as soon as it hears "Siri", with a green dot, and then shows your latest words as you say them. While it's listening and you're quiet, it pulses with a red dot. Without "Siri" first, nothing you say is shown. Right-click the microphone dot near the clock to turn the microphone off, start with Windows, or quit.
 
 ## Limits
 
