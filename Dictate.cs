@@ -1209,6 +1209,11 @@ static class Tests
     {
         Pointer.RealPixels(); Apps.SeeHidden = true; Apps.Win w = null; bool ok = true;
         foreach (string s in new string[] { "New Tab=yes", "nanobanana - Google Search=yes", "cats at DuckDuckGo=yes", "Boat video - YouTube=no", "Research - Wiki=no" }) { string[] p = s.Split((char)61); bool good = Web.Reusable(p[0]) == (p[1] == "yes"); ok &= good; Say((good ? "ok   " : "FAIL ") + "search may replace " + p[0] + ": " + p[1]); }
+        Func<int, string, Apps.Win> made = delegate(int n, string name) { Apps.Win x = new Apps.Win(); x.Handle = new IntPtr(n); x.Names.Add(name); return x; };
+        List<Apps.Win> some = new List<Apps.Win> { made(1, "Notepad"), made(2, "chrome"), made(3, "Brave Browser"), made(4, "brave") }; some[2].Names.Add("brave");
+        Action<string, Apps.Win, int> pick = delegate(string s, Apps.Win x, int want) { bool good = (x == null ? 0 : x.Handle.ToInt32()) == want; ok &= good; Say((good ? "ok   " : "FAIL ") + s); };
+        pick("searches in Brave from another program", Web.Choose(some, new IntPtr(1), true), 3); pick("in Brave even with Chrome in front", Web.Choose(some, new IntPtr(2), true), 3); pick("in the Brave window in front", Web.Choose(some, new IntPtr(4), true), 4);
+        some.RemoveRange(2, 2); pick("opens Brave if only Chrome is open", Web.Choose(some, new IntPtr(2), true), 0); pick("uses Chrome if there is no Brave", Web.Choose(some, new IntPtr(1), false), 2);
         for (int i = 0; i < 40 && w == null; i++) { foreach (Apps.Win o in Apps.Open()) if (Tabs.IsBrowser(o) && o.Title.Contains(args[1])) w = o; if (w == null) Thread.Sleep(250); }
         if (w == null) { Say("FAIL no test window"); return Done(1); }
         List<Web.Link> l = new List<Web.Link>(); Stopwatch sw = null; for (int i = 0; i < 6 && l.Count == 0; i++) { if (i > 0) Thread.Sleep(400); sw = Stopwatch.StartNew(); l = Web.Links(w.Handle); }

@@ -71,7 +71,7 @@ Once a name has worked, it's learned: after "Siri, go to Brave browser", just "S
 
 | Say | What it does |
 |---|---|
-| "Siri, search nano banana" / "search for cheap flights" | Searches in your browser. The page you're on stays open unless it's a new tab or another search |
+| "Siri, search nano banana" / "search for cheap flights" | Searches from the address bar of Brave, from any program, opening Brave if needed. Without Brave it uses another browser. The page you're on stays open unless it's a new tab or another search |
 | "Siri, search", then the words | The same, with a pause in between |
 | "Siri, click first link" / "open the third result" / "last link" | Opens that link, counting from the first one showing. Search results and headlines come first, and marked ads are skipped |
 

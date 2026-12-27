@@ -100,7 +100,7 @@ static class Commands
         new Rule("Underline", "underline|underline it", "ctrl+u"),
         new Rule("Save", "save|save it|save that|save this|save file", "ctrl+s"),
         new Rule("Find on this page", "find|find on page|find on this page|search this page|search the page", "ctrl+f"),
-        new Rule("Search the web for the next thing you say. Outside a browser, finds in the program instead", "search|search for|search google|search the web|search online|search bar|search box|address bar", Do.App, "search"),
+        new Rule("Search the web for the next thing you say", "search|search for|search google|search the web|search online|search in brave|search on brave|search in brave browser|search bar|search box|address bar|url bar", Do.App, "search"),
         new Rule("Print", "print|print it|print this", "ctrl+p"),
 
         new Rule("Tab / next field", "tab|press tab|next field", "tab"),
@@ -170,7 +170,7 @@ static class Commands
     const string Count = @"\d{1,2}|one|two|to|too|three|four|for|five|six|seven|eight|nine|ten|eleven|twelve";
     const string GoTo = @"(?:(?:go|goto|switch|switched|jump|move|change|skip|back|take me|bring me)\W+(?:(?:back|over)\W+)?to\W+|goto\W+|open\W+|to\W+|show\W+(?:me\W+)?|find\W+)(?:the\W+|my\W+)?";
     public static readonly NamedRule[] Named = {
-        new NamedRule("Search the web", "search nano banana|search for cheap flights", "search", @"(?:search|searched|searching)\W+(?:(?:on\W+)?(?:google|the\W+web|the\W+internet|online)\W+)?(?:for\W+)?(?<a>[^|]{2,150}?)(?=\W*$|[.!?]\s|\W+siri\b)"),
+        new NamedRule("Search the web", "search nano banana|search for cheap flights", "search", @"(?:search|searched|searching)\W+(?:up\W+)?(?:(?:in|on)\W+(?:the\W+)?(?:brave\W+browser|brave|google|web|internet|browser|url\W+bar|address\W+bar)\W+|(?:google|brave|the\W+web|the\W+internet|online)\W+(?=for\W)|in,\W*)?(?:for\W+)?(?<a>[^|]{2,150}?)(?=\W*$|[.!?]\s|\W+siri\b)"),
         new NamedRule("Open a link or search result by number", "click first link|open the third result|last link", "link", @"(?:(?:click|clicked|clicks|press|hit|tap|select|choose|open|go\W+to|goto)\W+(?:on\W+)?)?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+(?:search\W+)?(?:link|links|result|results)|(?:link|result)\W+(?:number\W+)?(?<a>" + Count + "))"),
         new NamedRule("Browser tab by number", "go to the fourth tab|last tab|tab three", "tab", "(?:" + GoTo + @")?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+tab|tab\W+(?:number\W+)?(?<a>" + Count + "))"),
         new NamedRule("Browser tab by name", "go to the YouTube tab|go to the tab called music", "tab", GoTo + @"(?:tab\W+(?:called\W+|named\W+|with\W+|about\W+|that says\W+)?(?<a>[^,;:!?|]{1,60}?)|(?<a>[^,;:!?|]{1,60}?)\W+tab)"),

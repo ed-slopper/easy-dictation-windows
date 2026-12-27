@@ -14,38 +14,53 @@ static class Web
     static readonly Regex Reuse = new Regex(@"^(?:new tab|new private tab|untitled|about:blank)\b|[-\u2013\u2014] (?:google|brave|bing|yahoo|startpage|ecosia) search\b| - search\b| at duckduckgo\b", RegexOptions.IgnoreCase);
     public static bool Reusable(string title) { return Reuse.IsMatch(title); }
 
-    // Without words it only gets the address bar ready, and the next thing said is the search. Outside a browser it is Ctrl+F.
+    const string Favourite = "Brave";             // used whenever it is installed, whatever else is open
+    static bool Is(Apps.Win w) { foreach (string n in w.Names) if (n.StartsWith(Favourite, StringComparison.OrdinalIgnoreCase)) return true; return false; }
+    // The one in front if there are several. Null if none is open.
+    public static Apps.Win Choose(List<Apps.Win> open, IntPtr front, bool only)
+    {
+        Apps.Win best = null; int top = 0;
+        foreach (Apps.Win o in open) if (Tabs.IsBrowser(o)) { int s = Is(o) ? 3 : only ? 0 : 1; if (s > 0 && o.Handle == front) s++; if (s > top) { top = s; best = o; } }
+        return best;
+    }
+    static Apps.Win Browser() // opens it if needed
+    {
+        Apps.App app = null; foreach (Apps.App a in Apps.All()) if (Regex.IsMatch(a.Name, "^" + Favourite + "(?: browser)?$", RegexOptions.IgnoreCase)) app = a;
+        Apps.Win w = Choose(Apps.Open(), Apps.Front(), app != null); if (w != null || app == null) return w;
+        Apps.Launch(app); for (int i = 0; i < 60 && w == null; i++) { Thread.Sleep(200); w = Choose(Apps.Open(), IntPtr.Zero, true); }
+        return w;
+    }
+
+    // Works from any program. Without words it only gets the address bar ready, and the next thing said is the search.
     public static string Search(string what)
     {
-        Apps.Win w = null; IntPtr front = Apps.Front(); bool blank = string.IsNullOrEmpty(what);
-        foreach (Apps.Win o in Apps.Open()) if (Tabs.IsBrowser(o) && (w == null || o.Handle == front)) w = o;
-        if (blank && (w == null || w.Handle != front)) { Keyboard.Press("ctrl+f"); return null; }
-        if (w == null) return Online(what);
-        if (!Apps.Focus(w.Handle)) return "Can't reach the browser";
-        Keyboard.Press(blank || Reusable(w.Title) ? "ctrl+l" : "ctrl+t");
-        if (blank) return "Search for what?";
-        // Only type once the cursor is really in the address bar, never into the page.
-        bool ready = false; for (int i = 0; i < 12 && !ready; i++) { Thread.Sleep(80); ready = InAddressBar(w.Handle); }
-        if (!ready) return Online(what);
+        bool blank = string.IsNullOrEmpty(what); Apps.Win w = Browser(); if (w == null) return blank ? "No browser" : Online(what);
+        if (!Apps.Focus(w.Handle)) return blank ? "Can't reach the browser" : Online(what);
+        // Only type once the cursor is really in the address bar, never into the page. A browser that is just starting needs a moment.
+        string box = null; for (int i = 0; i < 24 && box == null; i++) { if (i % 8 == 0) Keyboard.Press(i > 0 || blank || Reusable(w.Title) ? "ctrl+l" : "ctrl+t"); Thread.Sleep(100); box = AddressBar(w.Handle); }
+        if (blank) return box == null ? "Can't reach the address bar" : "Search for what?";
+        if (box == null) return Online(what);
         // "?" makes it a search even if it looks like an address, and Delete drops whatever the browser filled in after it.
-        Keyboard.Press("ctrl+a"); new Keyboard().Type("? " + what); Thread.Sleep(60); Keyboard.Press("delete enter");
-        return "Searching " + what;
+        Keyboard.Press("ctrl+a"); new Keyboard().Type("? " + what); Thread.Sleep(60); Keyboard.Press("delete");
+        bool there = false; for (int i = 0; i < 10 && !there; i++) { box = AddressBar(w.Handle); there = box != null && box.Trim().EndsWith(what); if (!there) Thread.Sleep(80); }
+        if (!there) return Online(what);          // the words went astray, so do not press Enter on them
+        Keyboard.Press("enter"); return "Searching " + what;
     }
     static string Online(string what) { Process.Start("https://www.google.com/search?q=" + Uri.EscapeDataString(what)); return "Searching " + what; }
-    static bool InAddressBar(IntPtr w)
+    static string AddressBar(IntPtr w) // what is in it, or null if the cursor is somewhere else
     {
-        bool yes = false; Thread t = new Thread(delegate()
+        string text = null; Thread t = new Thread(delegate()
         {
             try
             {
                 if (Apps.Front() != w) return;
                 AutomationElement e = AutomationElement.FocusedElement; if (e.Current.ControlType != ControlType.Edit && e.Current.ControlType != ControlType.ComboBox) return;
                 for (AutomationElement up = e; up != null && up != AutomationElement.RootElement; up = TreeWalker.ControlViewWalker.GetParent(up)) if (up.Current.ControlType == ControlType.Document) return;
-                yes = true;
+                object p; text = e.TryGetCurrentPattern(ValuePattern.Pattern, out p) ? ((ValuePattern)p).Current.Value ?? "" : "";
             }
             catch (Exception) { }
         });
-        t.IsBackground = true; t.Start(); t.Join(1500); return yes;
+        t.IsBackground = true; t.Start(); t.Join(1500); return text;
     }
 
     // ------------------------------------------------ links by number

@@ -275,7 +275,7 @@ static class Apps
         bool files = cls == "CabinetWClass" || cls == "ExploreWClass" || cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "#32770"; // the last is open and save boxes
         return text && !files && (k == ControlType.Group || k == ControlType.Text || k == ControlType.Custom || k == ControlType.Pane);
     }
-    static void Launch(App a) { Process.Start("explorer.exe", "\"shell:AppsFolder\\" + a.Id + "\""); }
+    public static void Launch(App a) { Process.Start("explorer.exe", "\"shell:AppsFolder\\" + a.Id + "\""); }
     static IntPtr Bring(string name) // the program's window, starting it first if needed
     {
         Found f = Find(name, false, 65); if (f == null) return IntPtr.Zero;
