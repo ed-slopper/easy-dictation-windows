@@ -30,6 +30,7 @@ static class Program
         if (args.Length > 0 && args[0] == "--hold") return Tests.Hold();
         if (args.Length > 0 && args[0] == "--media") return Tests.Video(args[1]);
         if (args.Length > 0 && args[0] == "--find") return Tests.Finding(args.Length > 1 ? args[1] : null);
+        if (args.Length > 0 && args[0] == "--links") return Tests.PageLinks(args);
         if (args.Length > 0 && args[0] == "--crash") return Tests.Crash(args[1]);
         if (args.Length > 0 && args[0] == "--boxes") return Tests.Boxes(args);
         if (args.Length > 0 && args[0] == "--chats") return Tests.ChatNames(args);
@@ -263,6 +264,7 @@ class Engine
     readonly Stack<int> typed = new Stack<int>(); // lengths of the pieces typed since the last command, for "scratch that"
     void Forget() { lock (typed) typed.Clear(); }
     const int CallWindow = 16000 * 6;             // after "Siri" on its own, wait 6 s for the command
+    volatile string asking = "Siri, ";            // goes in front of what is said after that
     long clock, calledUntil = -1;                 // counted in samples; -1 means not waiting
 
     // Voice detection state, used only by the thread that calls Feed.
@@ -480,7 +482,7 @@ class Engine
         if (text.Length == 0) { if (s.Shown.Count > 0) Finish(s, ""); return; }
         long until = Interlocked.Read(ref calledUntil);
         if (until >= 0) { s.Called = s.Start <= until; Interlocked.Exchange(ref calledUntil, -1); }
-        if (s.Called && !Commands.StartsWithName(text)) text = "Siri, " + text;
+        if (s.Called && !Commands.StartsWithName(text)) text = asking + text;
         if (!on && !s.Called) text = Commands.FromName(text) ?? text; // music or talk may have come first
         // An early look already acted on this "Siri, type", so only the words after it are left.
         string rest = Body(s, text); if (rest != null) text = rest;
@@ -544,13 +546,17 @@ class Engine
     }
     static string Capital(string s) { return s.Length > 0 ? char.ToUpper(s[0]) + s.Substring(1) : s; }
 
+    // "Siri, stop" is sometimes heard like this. Only while training: when typing, they may be your own words.
+    static readonly Regex Mumbled = new Regex(@"^\W*(?:so|see|sir) (?:you |ya )?stop\W*$", RegexOptions.IgnoreCase);
+
     // Types the text and carries out any "Siri ..." commands in it, in order.
     public void Process(string text)
     {
         while (text.Length > 0)
         {
             bool on = Active;
-            if (Commands.IsOnlyName(text)) { Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
+            if (Training && Mumbled.IsMatch(text)) text = "Siri, stop";
+            if (Commands.IsOnlyName(text)) { asking = "Siri, "; Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); return; }
             if (Mouse)
             {
                 List<MouseOp> ops = MouseWords.Parse(Commands.StripName(text));
@@ -653,7 +659,10 @@ class Engine
             case Do.Keys: Emit(null, delegate { output.Keys(r.Keys); Forget(); }); return;
             case Do.Point: Emit(null, delegate { output.Mouse(MouseWords.Parse(r.Keys)[0]); Forget(); }); return;
             case Do.App: string verb = r.Keys == "press" && Mouse ? "goto" : r.Keys; // in mouse mode "click" does the pressing
-                Emit(null, delegate { string said = output.App(verb, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); Forget(); }); return;
+                Emit(null, delegate { string said = output.App(verb, hit.Arg); if (said != null && Mouse && said.StartsWith("Can't find")) output.Missed(r.Help + ": " + hit.Arg); if (said != null && Notice != null) Notice(said); Forget(); });
+                // "Siri, search", a pause, then what to search for
+                if (r.Keys == "search" && hit.Arg == null && !Active && !Mouse && !Regex.IsMatch(hit.Rest, @"\w")) { asking = "Siri, search "; Interlocked.Exchange(ref calledUntil, Interlocked.Read(ref clock) + CallWindow); }
+                return;
         }
     }
 }
@@ -1195,6 +1204,19 @@ static class Tests
         Say(bad == 0 ? "PASS" : "FAILED " + bad); return Done(bad);
     }
 
+    // "--links marker first=title third=title": lists the links in the window with that title and which one each number means. Clicks nothing.
+    public static int PageLinks(string[] args)
+    {
+        Pointer.RealPixels(); Apps.SeeHidden = true; Apps.Win w = null; bool ok = true;
+        foreach (string s in new string[] { "New Tab=yes", "nanobanana - Google Search=yes", "cats at DuckDuckGo=yes", "Boat video - YouTube=no", "Research - Wiki=no" }) { string[] p = s.Split((char)61); bool good = Web.Reusable(p[0]) == (p[1] == "yes"); ok &= good; Say((good ? "ok   " : "FAIL ") + "search may replace " + p[0] + ": " + p[1]); }
+        for (int i = 0; i < 40 && w == null; i++) { foreach (Apps.Win o in Apps.Open()) if (Tabs.IsBrowser(o) && o.Title.Contains(args[1])) w = o; if (w == null) Thread.Sleep(250); }
+        if (w == null) { Say("FAIL no test window"); return Done(1); }
+        List<Web.Link> l = new List<Web.Link>(); Stopwatch sw = null; for (int i = 0; i < 6 && l.Count == 0; i++) { if (i > 0) Thread.Sleep(400); sw = Stopwatch.StartNew(); l = Web.Links(w.Handle); }
+        Say(l.Count + " links in " + sw.ElapsedMilliseconds + "ms"); foreach (Web.Link x in l) Say("     " + (x.Showing ? "showing " : "further ") + (x.Main ? "main " : "     ") + x.Name + " " + x.Press);
+        for (int i = 2; i < args.Length; i++) { string[] p = args[i].Split((char)61); Web.Link x = Web.Pick(l, Tabs.Number(p[0])); string got = x == null ? "" : x.Name; bool good = p[1].Length == 0 ? x == null : got.StartsWith(p[1]); ok &= good; Say((good ? "ok   " : "FAIL ") + p[0] + " -> " + got); }
+        Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
+    }
+
     public static int Hold() // pretends keys are being typed by hand; types nothing for real
     {
         Recorder o = new Recorder(); Engine e = new Engine(null, o); bool ok = true;
@@ -1210,7 +1232,8 @@ static class Tests
         Thread.Sleep(3400); check("scratch that and enter while waiting", "Right. <enter>");
         o.Sb.Length = 0; e.SetActive(true, false); e.Process("Hello."); Typist.Key(); Thread.Sleep(3200); e.Process("Siri, scratch that."); check("never backspaces over your own typing", "Hello. ");
         o.Sb.Length = 0; Typist.Key(); e.Process("Words."); e.Muted = true; Thread.Sleep(3400); check("microphone off drops waiting text", "");
-        e.Muted = false; e.StartMouse(); Typist.Key(); e.Process("Click."); check("mouse mode is not held up", "<click>");
+        e.Muted = false; o.Sb.Length = 0; e.StartNote("train"); e.Process("Search."); e.Process("So you stop."); check("a mumbled stop ends training", "<train begin>(Search. )<train end>"); if (e.Active) ok = false; o.Sb.Length = 0;
+        e.StartMouse(); Typist.Key(); e.Process("Click."); check("mouse mode is not held up", "<click>");
         Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
     }
 

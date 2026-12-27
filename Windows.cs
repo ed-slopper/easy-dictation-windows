@@ -219,6 +219,8 @@ static class Apps
         if (verb == "custom") return Custom.Do(what);
         if (verb == "chat") return Chats.Go(what);
         if (verb == "tab") return Tabs.Go(what);
+        if (verb == "search") return Web.Search(what);
+        if (verb == "link") return Web.Go(what);
         if (verb == "goto" || verb == "clickon" || verb == "press") return OnScreen.Go(what, verb);
         if (verb == "play" || verb == "pause") return Media.Do(verb);
         if (verb == "pair")

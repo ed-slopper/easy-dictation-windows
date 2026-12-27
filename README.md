@@ -67,6 +67,14 @@ Program names come from your Start menu, so new ones work without any setup.
 
 Once a name has worked, it's learned: after "Siri, go to Brave browser", just "Siri, Brave browser" is enough, or only "Brave browser" in mouse mode. "Siri, forget Brave browser" undoes that. Learned names are kept in `learned-programs.txt` next to `Dictate.exe`, which you can edit.
 
+### Search the web and open results
+
+| Say | What it does |
+|---|---|
+| "Siri, search nano banana" / "search for cheap flights" | Searches in your browser. The page you're on stays open unless it's a new tab or another search |
+| "Siri, search", then the words | The same, with a pause in between |
+| "Siri, click first link" / "open the third result" / "last link" | Opens that link, counting from the first one showing. Search results and headlines come first, and marked ads are skipped |
+
 ### Move the mouse
 
 Say "Siri, mouse". Until you say "stop", you don't need "Siri" at all: the words below work, and so does every other command, such as "enter", "copy", "open Claude" or "type".
@@ -125,4 +133,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, chats in the Claude app are in `Chats.cs`, your own commands are in `Custom.cs`, muting while you type is in `Hush.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, searching and opening links are in `Web.cs`, chats in the Claude app are in `Chats.cs`, your own commands are in `Custom.cs`, muting while you type is in `Hush.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.

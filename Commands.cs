@@ -99,7 +99,8 @@ static class Commands
         new Rule("Italic", "italic|italics|make it italic", "ctrl+i"),
         new Rule("Underline", "underline|underline it", "ctrl+u"),
         new Rule("Save", "save|save it|save that|save this|save file", "ctrl+s"),
-        new Rule("Find", "find|search|find on page", "ctrl+f"),
+        new Rule("Find on this page", "find|find on page|find on this page|search this page|search the page", "ctrl+f"),
+        new Rule("Search the web for the next thing you say. Outside a browser, finds in the program instead", "search|search for|search google|search the web|search online|search bar|search box|address bar", Do.App, "search"),
         new Rule("Print", "print|print it|print this", "ctrl+p"),
 
         new Rule("Tab / next field", "tab|press tab|next field", "tab"),
@@ -169,6 +170,8 @@ static class Commands
     const string Count = @"\d{1,2}|one|two|to|too|three|four|for|five|six|seven|eight|nine|ten|eleven|twelve";
     const string GoTo = @"(?:(?:go|goto|switch|switched|jump|move|change|skip|back|take me|bring me)\W+(?:(?:back|over)\W+)?to\W+|goto\W+|open\W+|to\W+|show\W+(?:me\W+)?|find\W+)(?:the\W+|my\W+)?";
     public static readonly NamedRule[] Named = {
+        new NamedRule("Search the web", "search nano banana|search for cheap flights", "search", @"(?:search|searched|searching)\W+(?:(?:on\W+)?(?:google|the\W+web|the\W+internet|online)\W+)?(?:for\W+)?(?<a>[^|]{2,150}?)(?=\W*$|[.!?]\s|\W+siri\b)"),
+        new NamedRule("Open a link or search result by number", "click first link|open the third result|last link", "link", @"(?:(?:click|clicked|clicks|press|hit|tap|select|choose|open|go\W+to|goto)\W+(?:on\W+)?)?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+(?:search\W+)?(?:link|links|result|results)|(?:link|result)\W+(?:number\W+)?(?<a>" + Count + "))"),
         new NamedRule("Browser tab by number", "go to the fourth tab|last tab|tab three", "tab", "(?:" + GoTo + @")?(?:the\W+)?(?:(?<a>" + Ordinal + @")\W+tab|tab\W+(?:number\W+)?(?<a>" + Count + "))"),
         new NamedRule("Browser tab by name", "go to the YouTube tab|go to the tab called music", "tab", GoTo + @"(?:tab\W+(?:called\W+|named\W+|with\W+|about\W+|that says\W+)?(?<a>[^,;:!?|]{1,60}?)|(?<a>[^,;:!?|]{1,60}?)\W+tab)"),
         new NamedRule("Chat in the Claude app", "go to the holiday chat|open the holiday project|Claude tab holiday", "chat", GoTo + @"(?!(?:a|an|new|this|that|the|my)\W+(?:new\W+)?(?:chat|project|session|conversation)\b)(?<a>[^,;:!?|]{1,60}?)\W+(?:chat|project|session|conversation)|(?:" + GoTo + @")?(?:claude|cloud|clod|clawed|claw|clawd)\W+(?:tab|chat|project|session)\W+(?:called\W+|named\W+|number\W+)?(?<a>[^,;:!?|]{1,60}?)"),
@@ -182,7 +185,7 @@ static class Commands
         new NamedRule("Forget a learned program name", "forget Brave browser", "forget", @"(?:forget|unlearn)\W+" + A),
         new NamedRule("Close a program", "close Notepad", "close", @"close\W+" + A)
     };
-    static bool AnyName(Rule r) { return r.Keys == "custom" || r.Keys == "tab" || r.Keys == "chat" || r.Keys == "press" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
+    static bool AnyName(Rule r) { return r.Keys == "custom" || r.Keys == "tab" || r.Keys == "chat" || r.Keys == "search" || r.Keys == "link" || r.Keys == "press" || r.Keys == "goto" || r.Keys == "clickon"; } // these can be followed by anything
     static readonly Rule CustomRule = new NamedRule("Your own command", "", "custom", "(?!)").Rule; // see Custom.cs
     public static Func<string, bool> AppExists = Apps.Exists;
 
@@ -279,7 +282,7 @@ static class Commands
         return true;
     }
     public static Func<string, bool> IsProgram = Apps.IsProgram;
-    static bool Certain(Hit h) { return h.Arg == null || h.Rule.Keys == "custom" || (h.Rule.Keys == "tab" && Tabs.Number(h.Arg) != 0) || (h.Arg.IndexOf((char)124) < 0 && IsProgram(h.Arg)); } // other names deserve a proper listen
+    static bool Certain(Hit h) { if (h.Rule.Keys == "search") return false; return h.Arg == null || h.Rule.Keys == "custom" || ((h.Rule.Keys == "tab" || h.Rule.Keys == "link") && Tabs.Number(h.Arg) != 0) || (h.Arg.IndexOf((char)124) < 0 && IsProgram(h.Arg)); } // other names deserve a proper listen
 
     static Hit At(string s, int from, int to, bool typing)
     {
