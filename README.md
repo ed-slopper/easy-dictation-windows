@@ -20,7 +20,7 @@ Say "Siri" before every command. Without it, words like "stop" or "enter" are ty
 
 | Say | What it does |
 |---|---|
-| "Siri, type" | Starts typing what you say |
+| "Siri, type" | Starts typing what you say. Other sound on the PC is muted until you stop |
 | "Siri, stop" / "end dictation" / "shut up" / "that's all" | Stops (it also stops after 20 seconds of silence) |
 | "Siri, enter" / "send" | Presses Enter and stops dictating |
 | "Siri, new line" / "new paragraph" | Moves down, using Shift+Enter so chat apps don't send |
@@ -125,4 +125,4 @@ A small pulsing badge shows in the top left while it's listening. Right-click th
 
 ## Change it
 
-Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, chats in the Claude app are in `Chats.cs`, your own commands are in `Custom.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.
+Spoken commands are in `Commands.cs`, one line each. Mouse words and step sizes are in `Mouse.cs`, and program and window handling is in `Windows.cs`, browser tabs are in `Tabs.cs`, chats in the Claude app are in `Chats.cs`, your own commands are in `Custom.cs`, muting while you type is in `Hush.cs`, play and pause are in `Media.cs`, finding things on screen is in `Find.cs`, learned program names are in `Learned.cs`, notes are in `Notes.cs`, and training is in `Train.cs`. Everything else is in `Dictate.cs`. Quit Dictate, edit, then run `build.ps1`. The badge's fade is set by `Faintest`, `Strongest` and `PulseSeconds`. For better accuracy, replace `model.bin` with a larger English [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp); it will be slower.

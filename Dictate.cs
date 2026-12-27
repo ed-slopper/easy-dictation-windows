@@ -34,6 +34,7 @@ static class Program
         if (args.Length > 0 && args[0] == "--boxes") return Tests.Boxes(args);
         if (args.Length > 0 && args[0] == "--chats") return Tests.ChatNames(args);
         if (args.Length > 0 && args[0] == "--steps") return Tests.CustomSteps(args[1]);
+        if (args.Length > 0 && args[0] == "--hush") return Tests.Hushing();
         if (args.Length > 0 && args[0] == "--under") return Tests.Under();
         if (args.Length > 0 && args[0] == "--mic") return Tests.Mic();
         if (args.Length > 0 && args[0] == "--type") return Tests.Typing();
@@ -283,6 +284,7 @@ class Engine
 
     public bool Active { get { lock (gate) return active; } }
     public bool Noting { get { lock (gate) return book != null; } }
+    public bool Typing { get { lock (gate) return active && book == null; } } // not notes or training
     public bool Training { get { lock (gate) return book == "train"; } }
     public void Touch() { Interlocked.Exchange(ref quietTotal, 0); }
     public bool Mouse { get { lock (gate) return mouse; } }
@@ -897,6 +899,8 @@ class TrayApp : ApplicationContext
 
     public TrayApp()
     {
+        try { Hush.Restore(); } catch (Exception e) { Log.Write("Bringing the sound back: " + e.GetType().Name); }
+        AppDomain.CurrentDomain.ProcessExit += delegate { Hush.Off(); };
         IntPtr force = overlay.Handle; // created on this thread so BeginInvoke works
         stt = new Whisper(); stt.WaitReady();
         engine = new Engine(stt, new Keyboard());
@@ -921,7 +925,7 @@ class TrayApp : ApplicationContext
 
     void Refresh()
     {
-        bool on = engine.Active, off = engine.Muted; if (hotkey != null) hotkey.WatchMouse(engine.Training);
+        bool on = engine.Active, off = engine.Muted; Hush.Set(engine.Typing); if (hotkey != null) hotkey.WatchMouse(engine.Training);
         tray.Icon = off ? offIcon : on || engine.Mouse ? liveIcon : idleIcon;
         tray.Text = off ? "Dictate: microphone off" : engine.Mouse ? "Dictate: moving the mouse" : engine.Training ? "Dictate: training, watching your clicks" : engine.Noting ? "Dictate: taking a note" : on ? "Dictate: typing what you say" : "Dictate: say \"Siri, type\"";
         toggle.Text = (on ? "Stop dictating" : "Start dictating") + (hotkey != null && hotkey.Ok ? "\tCtrl+Alt+D" : "");
@@ -967,7 +971,7 @@ class TrayApp : ApplicationContext
             return Icon.FromHandle(b.GetHicon());
         }
     }
-    protected override void ExitThreadCore() { tray.Visible = false; Pointer.Release(); mic.Dispose(); stt.Dispose(); base.ExitThreadCore(); }
+    protected override void ExitThreadCore() { tray.Visible = false; Hush.Off(); Pointer.Release(); mic.Dispose(); stt.Dispose(); base.ExitThreadCore(); }
 }
 
 // ---------------------------------------------------------------- self tests (Dictate.exe --test a.wav ..., --mic, --type)
@@ -1248,6 +1252,23 @@ static class Tests
     {
         if (steps.StartsWith("look ")) { string[] p = steps.Substring(5).Split(';'); Say("running: " + Custom.Running(p[0].Trim()) + ", tab open: " + Tabs.Has(p[1].Trim())); return Done(0); } // only looks
         string e = Custom.Steps(steps, delegate { return false; }); Say(e ?? "PASS"); return Done(e == null ? 0 : 1);
+    }
+    public static int Hushing() // silences the PC for well under a second, twice
+    {
+        bool ok = true; Action<string, bool> check = delegate(string s, bool good) { ok &= good; Say((good ? "ok   " : "FAIL ") + s); };
+        Func<Dictionary<string, bool>, string> text = delegate(Dictionary<string, bool> d) { List<string> l = new List<string>(); foreach (KeyValuePair<string, bool> k in d) l.Add(k.Key + "=" + k.Value); l.Sort(); return string.Join(" ", l.ToArray()); };
+        Dictionary<string, bool> was = Hush.State(); int open = 0; foreach (bool m in was.Values) if (!m) open++; Say(was.Count + " speakers, " + open + " not muted");
+        try
+        {
+            Stopwatch sw = Stopwatch.StartNew(); Hush.Set(true); Hush.Apply(); long ms = sw.ElapsedMilliseconds; bool all = true; foreach (bool m in Hush.State().Values) all &= m; check("typing mutes every speaker (" + ms + "ms)", all);
+            Hush.Off(); check("stopping puts each one back as it was", text(Hush.State()) == text(was));
+            Hush.Set(true); Hush.Apply(); Hush.Restore(); check("the next start puts it back after a crash", text(Hush.State()) == text(was));
+        }
+        finally { Hush.Off(); Hush.Restore(); }
+        Recorder o = new Recorder(); Engine e = new Engine(null, o); check("quiet only while typing: off", !e.Typing);
+        e.Process("Siri, type."); check("type", e.Typing); e.Process("Siri, stop."); check("stop", !e.Typing);
+        e.Process("Siri, note."); check("note", !e.Typing); e.Process("Siri, stop."); e.Process("Siri, mouse."); check("mouse", !e.Typing); e.Process("Siri, type."); check("mouse to type", e.Typing); e.Process("Siri, enter."); check("enter", !e.Typing);
+        Say(ok ? "PASS" : "FAILED"); return Done(ok ? 0 : 1);
     }
     public static int Under() // what training would write about the thing under the mouse right now. Only looks.
     {
